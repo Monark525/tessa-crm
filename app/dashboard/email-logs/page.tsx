@@ -73,6 +73,7 @@ export default function EmailLogsPage() {
                   <tr>
                     <th className="px-5 py-3.5 font-medium">Date</th>
                     <th className="px-5 py-3.5 font-medium">Recipient</th>
+                    <th className="px-5 py-3.5 font-medium">Type</th>
                     <th className="px-5 py-3.5 font-medium">Subject</th>
                     <th className="px-5 py-3.5 font-medium">Status</th>
                   </tr>
@@ -80,11 +81,25 @@ export default function EmailLogsPage() {
                 <tbody>
                   {logs.map((log) => (
                     <tr key={log.id} className="border-t border-slate-800 hover:bg-slate-800/40">
-                      <td className="px-5 py-3.5 text-slate-300">
+                      <td className="px-5 py-3.5 text-slate-300 whitespace-nowrap">
                         {log.sent_at ? new Date(log.sent_at).toLocaleString() : '—'}
                       </td>
-                      <td className="px-5 py-3.5 font-medium text-white">
-                        {log.recipient_email || '—'}
+                      <td className="px-5 py-3.5">
+                        <div className="font-medium text-white">
+                          {log.recipient_name || '—'}
+                        </div>
+                        <div className="text-xs text-slate-400">
+                          {log.recipient_email || '—'}
+                        </div>
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <span className={`px-2.5 py-1 rounded-md text-xs font-medium capitalize ${
+                          log.email_type === 'owner'
+                            ? 'bg-indigo-900/40 text-indigo-400'
+                            : 'bg-amber-900/40 text-amber-400'
+                        }`}>
+                          {log.email_type || '—'}
+                        </span>
                       </td>
                       <td className="px-5 py-3.5 text-slate-300 max-w-xs truncate">
                         {log.subject_line || '—'}

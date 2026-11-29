@@ -342,14 +342,13 @@ const openEmailModal = (
     setEmailSubject(`Audited Property File for "${fullAddress}" In "${county}"`);
     setEmailBody(`Hi, this email is for the former owner of "${fullAddress}" located in ${county}.
 
-I hope this message finds you well. I am reaching out regarding a positive financial matter connected to your former property.
+Tessa Holdings Group LLC, recently conducted an audit of property records and uncovered a surplus balance that may be due to you.
 
-My firm, Tessa Holdings Group LLC, recently conducted an audit of property records and uncovered a substantial surplus balance that may be due to you.
-When property files are closed, surplus funds are often left behind; If they are not claimed within a specific window, they are permanently absorbed by government agencies.
+When a property is sold through auction or foreclosures, surplus funds are often left behind; If they are not claimed within a specific period, they are permanently absorbed by government agencies.
 
 We specialize in helping individuals legally recover these funds. We handle 100% of the research, paperwork, and all legal compliance fees with *zero risk or upfront cost to you*. We only get paid a percentage if and when we successfully recover your funds. If we don't recover anything, you owe us absolutely nothing.
 
-I would love to schedule a brief, 5-minute call to share the details of our audit with you. You can reply directly to this email or give me a call back at (601) 685-4303 or text me at (704) 444-0874.
+Please contact us to discuss the details of the audit with you. You can reply directly to this email or give us a call back at (601) 685-4303 or text us at (704) 444-0874.
 
 Warm regards,
 
@@ -364,7 +363,7 @@ www.tessaholdingsgroup.com`);
 
 I am a payment distribution agent for TESSA HOLDINGS GROUP, LLC. Your name came up as a potential relative/associate of "${ownerName}".
 
-Our company is trying to contact them regarding a payout check that belongs to them from a property they own or owned in ${county}. The county has sent notices to them at the address(es) they have on file, yet they have been returned.
+Our company is trying to contact them regarding a payout check that belongs to them from a property they owned in ${county}. The county has sent notices to them at the address(es) they have on file, yet they have been returned.
 
 If you have a way to reach them, please forward this email to them or have them give us a call at (601) 685-4303 or text us at (704) 444-0874. If you have any questions, please contact us or visit our website at www.tessaholdingsgroup.com.
 

@@ -437,9 +437,15 @@ export default function SettingsPage() {
               </div>
 
               <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 text-xs text-slate-400">
-                <p className="font-medium text-slate-300 mb-1">Note</p>
-                Domain verification and email provider (Resend / SendGrid) will be added later so emails can actually be delivered.
-              </div>
+  <p className="font-medium text-slate-300 mb-1">How this works</p>
+  <p>
+    <strong>Sender Name</strong> appears as the name people see in their inbox.
+    <br />
+    <strong>Sender Email</strong> is used as the Reply-To address (where replies go).
+    <br />
+    Emails are sent through Tessa’s verified domain until you add your own domain later.
+  </p>
+</div>
 
               <button
                 onClick={saveEmailSettings}
