@@ -31,64 +31,83 @@ export default function AcceptInvitePage() {
   }, []);
 
   const handleCompleteSetup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
+  e.preventDefault();
+  setError(null);
 
-    if (!fullName.trim()) {
-      return setError('Please enter your full name or username.');
-    }
-    if (password.length < 6) {
-      return setError('Password must be at least 6 characters.');
-    }
-    if (password !== confirmPassword) {
-      return setError('Passwords do not match.');
+  if (!fullName.trim()) {
+    return setError('Please enter your full name or username.');
+  }
+  if (password.length < 6) {
+    return setError('Password must be at least 6 characters.');
+  }
+  if (password !== confirmPassword) {
+    return setError('Passwords do not match.');
+  }
+
+  setLoading(true);
+  try {
+    // 1. Update password + name
+    const { data: updatedAuth, error: updateAuthError } = await supabase.auth.updateUser({
+      password,
+      data: { full_name: fullName.trim() },
+    });
+
+    if (updateAuthError) throw updateAuthError;
+
+    const user = updatedAuth.user;
+    if (!user) throw new Error('User not found after update.');
+
+    let companyId = user.user_metadata?.company_id;
+    let role = user.user_metadata?.role || 'agent';
+
+    // 2. Fallback: if company_id is missing, look it up from the invitation
+    if (!companyId && user.email) {
+      const { data: invitation } = await supabase
+        .from('company_invitations')
+        .select('company_id, role')
+        .eq('email', user.email.toLowerCase())
+        .eq('status', 'pending')
+        .maybeSingle();
+
+      if (invitation) {
+        companyId = invitation.company_id;
+        role = invitation.role || 'agent';
+      }
     }
 
-    setLoading(true);
-    try {
-      // 1. Save password & display name on the user's Auth account
-      const { data: updatedAuth, error: updateAuthError } = await supabase.auth.updateUser({
-        password,
-        data: { full_name: fullName.trim() },
+    if (!companyId) {
+      throw new Error('Could not find the company for this invitation. Please ask your admin to invite you again.');
+    }
+
+    // 3. Upsert profile with company_id (required)
+    const { error: profileError } = await supabase
+      .from('profiles')
+      .upsert({
+        id: user.id,
+        full_name: fullName.trim(),
+        company_id: companyId,
+        role,
       });
 
-      if (updateAuthError) throw updateAuthError;
+    if (profileError) throw profileError;
 
-      const user = updatedAuth.user;
-      if (user) {
-        const companyId = user.user_metadata?.company_id;
-        const role = user.user_metadata?.role || 'agent';
-
-        // 2. Update public.profiles with their chosen username & company_id
-        const { error: profileError } = await supabase
-          .from('profiles')
-          .upsert({
-            id: user.id,
-            full_name: fullName.trim(),
-            ...(companyId ? { company_id: companyId } : {}),
-            role,
-          });
-
-        if (profileError) throw profileError;
-
-        // 3. Mark their invitation as 'accepted' in public.company_invitations
-        if (user.email && companyId) {
-          await supabase
-            .from('company_invitations')
-            .update({ status: 'accepted' })
-            .eq('company_id', companyId)
-            .eq('email', user.email.toLowerCase())
-            .eq('status', 'pending');
-        }
-      }
-
-      router.push('/dashboard');
-    } catch (err: any) {
-      setError(err.message || 'Failed to complete account setup.');
-    } finally {
-      setLoading(false);
+    // 4. Mark invitation as accepted
+    if (user.email) {
+      await supabase
+        .from('company_invitations')
+        .update({ status: 'accepted' })
+        .eq('company_id', companyId)
+        .eq('email', user.email.toLowerCase())
+        .eq('status', 'pending');
     }
-  };
+
+    router.push('/dashboard');
+  } catch (err: any) {
+    setError(err.message || 'Failed to complete account setup.');
+  } finally {
+    setLoading(false);
+  }
+};
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
