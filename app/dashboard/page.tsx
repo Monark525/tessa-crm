@@ -55,26 +55,30 @@ export default function Dashboard() {
   const [idsToDelete, setIdsToDelete] = useState<string[]>([]);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  // Call Modal
-const [isCallModalOpen, setIsCallModalOpen] = useState(false);
-const [callPhone, setCallPhone] = useState('');
-const [callStatus, setCallStatus] = useState<'Idle' | 'Connecting' | 'In Call' | 'Ended'>('Idle');
-const [activeCall, setActiveCall] = useState<any>(null);
-const [callSeconds, setCallSeconds] = useState(0);
-const [callScript, setCallScript] = useState(`...`);
-const [callNote, setCallNote] = useState('');
-const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
+  const [assignAgentId, setAssignAgentId] = useState('');
+  const [isBulkAssigning, setIsBulkAssigning] = useState(false);
 
-// ===== ADD THESE NEW EMAIL STATES =====
-const [isEmailModalOpen, setIsEmailModalOpen] = useState(false);
-const [emailTo, setEmailTo] = useState('');
-const [emailSubject, setEmailSubject] = useState('');
-const [emailBody, setEmailBody] = useState('');
-const [emailType, setEmailType] = useState<'owner' | 'relative'>('owner');
-const [emailRecipientName, setEmailRecipientName] = useState('');
-const [isSendingEmail, setIsSendingEmail] = useState(false);
-const [callContactName, setCallContactName] = useState('');
-const [callContactRole, setCallContactRole] = useState('');
+  // Call Modal
+  const [isCallModalOpen, setIsCallModalOpen] = useState(false);
+  const [callPhone, setCallPhone] = useState('');
+  const [callStatus, setCallStatus] = useState<'Idle' | 'Connecting' | 'In Call' | 'Ended'>('Idle');
+  const [activeCall, setActiveCall] = useState<any>(null);
+  const [callSeconds, setCallSeconds] = useState(0);
+  const [callScript, setCallScript] = useState(`...`);
+  const [callNote, setCallNote] = useState('');
+  const timerRef = useRef<NodeJS.Timeout | null>(null);
+
+  // ===== ADD THESE NEW EMAIL STATES =====
+  const [isEmailModalOpen, setIsEmailModalOpen] = useState(false);
+  const [emailTo, setEmailTo] = useState('');
+  const [emailSubject, setEmailSubject] = useState('');
+  const [emailBody, setEmailBody] = useState('');
+  const [emailType, setEmailType] = useState<'owner' | 'relative'>('owner');
+  const [emailRecipientName, setEmailRecipientName] = useState('');
+  const [isSendingEmail, setIsSendingEmail] = useState(false);
+  const [callContactName, setCallContactName] = useState('');
+  const [callContactRole, setCallContactRole] = useState('');
 
   useEffect(() => {
     async function loadCompanyData() {
@@ -182,6 +186,37 @@ const [callContactRole, setCallContactRole] = useState('');
     setIsFetchingNotes(false);
   };
 
+  const handleBulkAssign = async () => {
+    if (!assignAgentId || selectedIds.length === 0) return;
+    setIsBulkAssigning(true);
+
+    try {
+      const value = assignAgentId === 'unassigned' ? null : assignAgentId;
+
+      const { error } = await supabase
+        .from('claims')
+        .update({ assigned_to: value })
+        .in('id', selectedIds);
+
+      if (error) throw error;
+
+      // Update local state
+      setClaims(prev =>
+        prev.map(c =>
+          selectedIds.includes(c.id) ? { ...c, assigned_to: value } : c
+        )
+      );
+
+      setSelectedIds([]);
+      setIsAssignModalOpen(false);
+      setAssignAgentId('');
+    } catch (err: any) {
+      alert('Failed to assign: ' + err.message);
+    } finally {
+      setIsBulkAssigning(false);
+    }
+  };
+
   const handleAddNote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newNoteText.trim() || !selectedClaim?.id) return;
@@ -284,24 +319,24 @@ const [callContactRole, setCallContactRole] = useState('');
 
   // ===== CALL LOGIC =====
   const openCallModal = (
-  phone: string,
-  claim: any,
-  contactName?: string,
-  contactRole?: string
-) => {
-  setCallPhone(phone);
-  setSelectedClaim(claim);
-  setCallStatus('Idle');
-  setCallSeconds(0);
-  setCallNote('');
-  setCallContactName(contactName || '');
-  setCallContactRole(contactRole || '');
+    phone: string,
+    claim: any,
+    contactName?: string,
+    contactRole?: string
+  ) => {
+    setCallPhone(phone);
+    setSelectedClaim(claim);
+    setCallStatus('Idle');
+    setCallSeconds(0);
+    setCallNote('');
+    setCallContactName(contactName || '');
+    setCallContactRole(contactRole || '');
 
-  const ownerName = `${claim.o1_fname || ''} ${claim.o1_lname || ''}`.trim() || 'the owner';
-  const propertyAddress = claim.prop_address || 'the property';
-  const county = claim.county || '';
+    const ownerName = `${claim.o1_fname || ''} ${claim.o1_lname || ''}`.trim() || 'the owner';
+    const propertyAddress = claim.prop_address || 'the property';
+    const county = claim.county || '';
 
-  const dynamicScript = `Hi, I'm calling about your former property at ${propertyAddress}${county ? ` in ${county}` : ''}. Are you aware of the payout check that belongs to you from the sale of this property?
+    const dynamicScript = `Hi, I'm calling about your former property at ${propertyAddress}${county ? ` in ${county}` : ''}. Are you aware of the payout check that belongs to you from the sale of this property?
 
 Ok I need to verify, am I speaking with ${contactName || ownerName}? Or are you somehow related to them or know how to get in touch with them?
 
@@ -315,32 +350,33 @@ OK got it!
 VOICEMAIL SCRIPT:
 Hi, I'm calling about your former property at ${propertyAddress}${county ? ` in ${county}` : ''} to notify you about the payout cheque that belongs to you from the sale of this property. If this is ${contactName || ownerName}, the previous owner of this property, or you are somehow related to them, please give me a callback at (601) 685-4303 or text me at (704) 444-0874 for more details. Please pass this message on to them to contact me. My name is David calling from Tessa Holdings Group. Thank you.`;
 
-  setCallScript(dynamicScript);
-  setIsCallModalOpen(true);
-};
-const openEmailModal = (
-  email: string,
-  claim: any,
-  type: 'owner' | 'relative',
-  recipientName?: string
-) => {
-  setEmailTo(email);
-  setEmailType(type);
-  setEmailRecipientName(recipientName || '');
-  setSelectedClaim(claim);
+    setCallScript(dynamicScript);
+    setIsCallModalOpen(true);
+  };
 
-  const ownerName = `${claim.o1_fname || ''} ${claim.o1_lname || ''}`.trim() || 'the owner';
-  const fullAddress = [
-    claim.prop_address,
-    claim.prop_city,
-    claim.prop_state,
-    claim.prop_zip
-  ].filter(Boolean).join(', ') || 'the property';
-  const county = claim.county || '';
+  const openEmailModal = (
+    email: string,
+    claim: any,
+    type: 'owner' | 'relative',
+    recipientName?: string
+  ) => {
+    setEmailTo(email);
+    setEmailType(type);
+    setEmailRecipientName(recipientName || '');
+    setSelectedClaim(claim);
 
-  if (type === 'owner') {
-    setEmailSubject(`Audited Property File for "${fullAddress}" In "${county}"`);
-    setEmailBody(`Hi, this email is for the former owner of "${fullAddress}" located in ${county}.
+    const ownerName = `${claim.o1_fname || ''} ${claim.o1_lname || ''}`.trim() || 'the owner';
+    const fullAddress = [
+      claim.prop_address,
+      claim.prop_city,
+      claim.prop_state,
+      claim.prop_zip
+    ].filter(Boolean).join(', ') || 'the property';
+    const county = claim.county || '';
+
+    if (type === 'owner') {
+      setEmailSubject(`Audited Property File for "${fullAddress}" In "${county}"`);
+      setEmailBody(`Hi, this email is for the former owner of "${fullAddress}" located in ${county}.
 
 Tessa Holdings Group LLC, recently conducted an audit of property records and uncovered a surplus balance that may be due to you.
 
@@ -357,9 +393,9 @@ Tessa Holdings Group LLC
 (704) 444-0874
 TessaHoldingsGroup@outlook.com
 www.tessaholdingsgroup.com`);
-  } else {
-    setEmailSubject(`Contact Request Regarding "${ownerName}"`);
-    setEmailBody(`Sir/Madam,
+    } else {
+      setEmailSubject(`Contact Request Regarding "${ownerName}"`);
+      setEmailBody(`Sir/Madam,
 
 I am a payment distribution agent for TESSA HOLDINGS GROUP, LLC. Your name came up as a potential relative/associate of "${ownerName}".
 
@@ -372,45 +408,45 @@ Tessa Holdings Group LLC
 (704) 444-0874
 TessaHoldingsGroup@outlook.com
 www.tessaholdingsgroup.com`);
-  }
+    }
 
-  setIsEmailModalOpen(true);
-};
+    setIsEmailModalOpen(true);
+  };
 
-const sendEmail = async () => {
-  if (!emailTo || !emailSubject || !emailBody) return;
-  setIsSendingEmail(true);
+  const sendEmail = async () => {
+    if (!emailTo || !emailSubject || !emailBody) return;
+    setIsSendingEmail(true);
 
-  try {
-    const { data: { session } } = await supabase.auth.getSession();
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
 
-    const res = await fetch('/api/email/send', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        to: emailTo,
-        subject: emailSubject,
-        html: emailBody,
-        companyId: profile?.company_id,
-        claimId: selectedClaim?.id,
-        emailType: emailType,
-        recipientName: emailRecipientName,
-        sentBy: session?.user?.id
-      })
-    });
+      const res = await fetch('/api/email/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          to: emailTo,
+          subject: emailSubject,
+          html: emailBody,
+          companyId: profile?.company_id,
+          claimId: selectedClaim?.id,
+          emailType: emailType,
+          recipientName: emailRecipientName,
+          sentBy: session?.user?.id
+        })
+      });
 
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Failed to send email');
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to send email');
 
-    alert('Email sent successfully!');
-    setIsEmailModalOpen(false);
-  } catch (err: any) {
-    console.error(err);
-    alert('Failed to send email: ' + err.message);
-  } finally {
-    setIsSendingEmail(false);
-  }
-};
+      alert('Email sent successfully!');
+      setIsEmailModalOpen(false);
+    } catch (err: any) {
+      console.error(err);
+      alert('Failed to send email: ' + err.message);
+    } finally {
+      setIsSendingEmail(false);
+    }
+  };
 
   const startCall = async () => {
     try {
@@ -444,62 +480,62 @@ const sendEmail = async () => {
     }
   };
 
-const endCall = () => {
-  if (activeCall) {
-    activeCall.disconnect();
-  }
-  setCallStatus('Ended');
-};
+  const endCall = () => {
+    if (activeCall) {
+      activeCall.disconnect();
+    }
+    setCallStatus('Ended');
+  };
 
-const closeCallModal = async () => {
-  if (activeCall) {
-    activeCall.disconnect();
-  }
-
-  try {
-    const { data: { session } } = await supabase.auth.getSession();
-
-    // Save Call Log
-    if (callPhone && profile?.company_id) {
-      await supabase.from('call_logs').insert({
-        company_id: profile.company_id,
-        agent_id: session?.user?.id || null,
-        phone_number_dialed: callPhone,
-        call_direction: 'Outbound',
-        call_status: callSeconds > 0 ? 'Completed' : 'No Answer',
-        duration_seconds: callSeconds || 0,
-        billed_minutes: Math.ceil((callSeconds || 0) / 60),
-        agent_notes: callNote.trim() || null,
-      });
+  const closeCallModal = async () => {
+    if (activeCall) {
+      activeCall.disconnect();
     }
 
-    // Save Note
-    if (callNote.trim() && selectedClaim?.id) {
-      await supabase.from('notes').insert({
-        claim_id: selectedClaim.id,
-        company_id: profile?.company_id,
-        author_id: session?.user?.id,
-        note_text: `[Call ${callPhone}] ${callNote.trim()}`
-      });
-      fetchNotesForClaim(selectedClaim.id);
-    }
-  } catch (err) {
-    console.error('Error saving call data:', err);
-  }
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
 
-  // Reset modal
-  setIsCallModalOpen(false);
-  setCallStatus('Idle');
-  setCallSeconds(0);
-  setActiveCall(null);
-  setCallNote('');
-};
+      // Save Call Log
+      if (callPhone && profile?.company_id) {
+        await supabase.from('call_logs').insert({
+          company_id: profile.company_id,
+          agent_id: session?.user?.id || null,
+          phone_number_dialed: callPhone,
+          call_direction: 'Outbound',
+          call_status: callSeconds > 0 ? 'Completed' : 'No Answer',
+          duration_seconds: callSeconds || 0,
+          billed_minutes: Math.ceil((callSeconds || 0) / 60),
+          agent_notes: callNote.trim() || null,
+        });
+      }
+
+      // Save Note
+      if (callNote.trim() && selectedClaim?.id) {
+        await supabase.from('notes').insert({
+          claim_id: selectedClaim.id,
+          company_id: profile?.company_id,
+          author_id: session?.user?.id,
+          note_text: `[Call ${callPhone}] ${callNote.trim()}`
+        });
+        fetchNotesForClaim(selectedClaim.id);
+      }
+    } catch (err) {
+      console.error('Error saving call data:', err);
+    }
+
+    // Reset modal
+    setIsCallModalOpen(false);
+    setCallStatus('Idle');
+    setCallSeconds(0);
+    setActiveCall(null);
+    setCallNote('');
+  };
 
   const formatTime = (seconds: number) => {
-  const m = Math.floor(seconds / 60).toString().padStart(2, '0');
-  const s = (seconds % 60).toString().padStart(2, '0');
-  return `${m}:${s}`;
-};
+    const m = Math.floor(seconds / 60).toString().padStart(2, '0');
+    const s = (seconds % 60).toString().padStart(2, '0');
+    return `${m}:${s}`;
+  };
 
   const filteredClaims = claims.filter(c => {
     const matchesSearch =
@@ -518,78 +554,84 @@ const closeCallModal = async () => {
   const isAdmin = profile?.role !== 'agent';
   const allSelected = filteredClaims.length > 0 && selectedIds.length === filteredClaims.length;
 
+  const getAgentName = (agentId: string | null) => {
+    if (!agentId) return 'Unassigned';
+    const member = teamMembers.find((m) => m.id === agentId);
+    return member?.full_name || 'Unknown Agent';
+  };
+
   const getStatusColor = (statusName: string) => {
     const match = STATUS_OPTIONS.find(s => s.label.toLowerCase() === (statusName || '').toLowerCase());
     return match ? match.color : 'bg-slate-800 text-slate-400 border-slate-700';
   };
 
   const renderPersonBlock = (prefix: string, label: string, claim: any) => {
-  const fname = claim[`${prefix}_fname`];
-  const lname = claim[`${prefix}_lname`];
-  const phones = claim[`${prefix}_phones`];
-  const emails = claim[`${prefix}_emails`];
+    const fname = claim[`${prefix}_fname`];
+    const lname = claim[`${prefix}_lname`];
+    const phones = claim[`${prefix}_phones`];
+    const emails = claim[`${prefix}_emails`];
 
-  if (!fname && !lname && !phones && !emails) return null;
+    if (!fname && !lname && !phones && !emails) return null;
 
-  const fullName = `${fname || ''} ${lname || ''}`.trim();
-  const isOwner = prefix.startsWith('o');
-  const roleLabel = isOwner ? 'Owner' : label;
+    const fullName = `${fname || ''} ${lname || ''}`.trim();
+    const isOwner = prefix.startsWith('o');
+    const roleLabel = isOwner ? 'Owner' : label;
 
-  return (
-    <div key={prefix} className="bg-slate-950 p-4 rounded-xl border border-slate-800">
-      <p className="text-xs font-semibold text-indigo-400 mb-3 flex items-center gap-1.5">
-        <User className="w-3.5 h-3.5" /> {label}
-        {fullName && (
-          <span className="text-slate-300 font-medium ml-1">— {fullName}</span>
+    return (
+      <div key={prefix} className="bg-slate-950 p-4 rounded-xl border border-slate-800">
+        <p className="text-xs font-semibold text-indigo-400 mb-3 flex items-center gap-1.5">
+          <User className="w-3.5 h-3.5" /> {label}
+          {fullName && (
+            <span className="text-slate-300 font-medium ml-1">— {fullName}</span>
+          )}
+        </p>
+
+        {phones ? (
+          <div className="flex flex-col gap-2 mb-3">
+            {phones.split(',').map((phoneStr: string, idx: number) => {
+              const phone = phoneStr.trim();
+              if (!phone) return null;
+              return (
+                <div key={idx} className="flex items-center justify-between bg-slate-900 p-2.5 rounded-lg border border-slate-800">
+                  <span className="text-sm font-medium text-slate-200">{phone}</span>
+                  <button
+                    onClick={() => openCallModal(phone, claim, fullName, isOwner ? '' : roleLabel)}
+                    className="bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
+                  >
+                    <PhoneCall className="w-3.5 h-3.5" /> Dial
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="text-sm text-slate-500 italic mb-2">No phones</p>
         )}
-      </p>
 
-      {phones ? (
-        <div className="flex flex-col gap-2 mb-3">
-          {phones.split(',').map((phoneStr: string, idx: number) => {
-            const phone = phoneStr.trim();
-            if (!phone) return null;
-            return (
-              <div key={idx} className="flex items-center justify-between bg-slate-900 p-2.5 rounded-lg border border-slate-800">
-                <span className="text-sm font-medium text-slate-200">{phone}</span>
-                <button
-                  onClick={() => openCallModal(phone, claim, fullName, isOwner ? '' : roleLabel)}
-                  className="bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
-                >
-                  <PhoneCall className="w-3.5 h-3.5" /> Dial
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        <p className="text-sm text-slate-500 italic mb-2">No phones</p>
-      )}
-
-      {emails ? (
-        <div className="flex flex-col gap-2">
-          {emails.split(',').map((emailStr: string, idx: number) => {
-            const email = emailStr.trim();
-            if (!email) return null;
-            return (
-              <div key={idx} className="flex items-center justify-between bg-slate-900 p-2.5 rounded-lg border border-slate-800">
-                <span className="text-sm font-medium text-slate-200 truncate max-w-[180px]">{email}</span>
-                <button
-                  onClick={() => openEmailModal(email, claim, isOwner ? 'owner' : 'relative', fullName)}
-                  className="bg-indigo-500/20 text-indigo-400 hover:bg-indigo-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
-                >
-                  <Mail className="w-3.5 h-3.5" /> Email
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        <p className="text-sm text-slate-500 italic">No emails recorded</p>
-      )}
-    </div>
-  );
-};
+        {emails ? (
+          <div className="flex flex-col gap-2">
+            {emails.split(',').map((emailStr: string, idx: number) => {
+              const email = emailStr.trim();
+              if (!email) return null;
+              return (
+                <div key={idx} className="flex items-center justify-between bg-slate-900 p-2.5 rounded-lg border border-slate-800">
+                  <span className="text-sm font-medium text-slate-200 truncate max-w-[180px]">{email}</span>
+                  <button
+                    onClick={() => openEmailModal(email, claim, isOwner ? 'owner' : 'relative', fullName)}
+                    className="bg-indigo-500/20 text-indigo-400 hover:bg-indigo-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
+                  >
+                    <Mail className="w-3.5 h-3.5" /> Email
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="text-sm text-slate-500 italic">No emails recorded</p>
+        )}
+      </div>
+    );
+  };
 
   if (loading) {
     return (
@@ -694,16 +736,21 @@ const closeCallModal = async () => {
                 </h2>
 
                 {selectedIds.length > 0 && (
-                  <div className="flex items-center gap-2 bg-slate-800 border border-slate-700 rounded-xl px-3 py-1.5">
-                    <span className="text-xs text-slate-300 font-medium">
-                      {selectedIds.length} selected
-                    </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setIsAssignModalOpen(true)}
+                      className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg"
+                    >
+                      <Users className="w-3.5 h-3.5" />
+                      Assign ({selectedIds.length})
+                    </button>
+
                     <button
                       onClick={() => openDeleteConfirm(selectedIds)}
-                      className="flex items-center gap-1.5 text-xs font-semibold text-rose-400 hover:text-rose-300 px-2 py-1 rounded-lg hover:bg-rose-500/10 transition"
+                      className="flex items-center gap-1.5 bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                      Delete
+                      Delete ({selectedIds.length})
                     </button>
                   </div>
                 )}
@@ -761,6 +808,7 @@ const closeCallModal = async () => {
                       />
                     </th>
                     <th className="px-4 py-3.5 font-medium">Status</th>
+                    <th className="px-4 py-3 font-medium text-slate-400">Assigned To</th>
                     <th className="px-4 py-3.5 font-medium">Owner Name</th>
                     <th className="px-4 py-3.5 font-medium">Property Address</th>
                     <th className="px-4 py-3.5 font-medium">County</th>
@@ -771,7 +819,7 @@ const closeCallModal = async () => {
                 <tbody>
                   {filteredClaims.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-4 py-12 text-center text-slate-500">
+                      <td colSpan={8} className="px-4 py-12 text-center text-slate-500">
                         No claims found.
                       </td>
                     </tr>
@@ -795,6 +843,15 @@ const closeCallModal = async () => {
                         <td className="px-4 py-3.5">
                           <span className={`inline-flex px-2.5 py-1 rounded-md text-xs font-medium border ${getStatusColor(claim.lead_status || 'New Lead')}`}>
                             {claim.lead_status || 'New Lead'}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-sm">
+                          <span className={`${
+                            claim.assigned_to
+                              ? 'text-indigo-300'
+                              : 'text-slate-500'
+                          }`}>
+                            {getAgentName(claim.assigned_to)}
                           </span>
                         </td>
                         <td className="px-4 py-3.5 font-medium text-white">
@@ -1047,101 +1104,101 @@ const closeCallModal = async () => {
                 });
 
                 const buildCards = (map: Map<number, ContactEntry>, roleLabel: string) => {
-  return Array.from(map.values())
-    .sort((a, b) => a.index - b.index)
-    .map((person) => {
-      const sortedPhones: string[] = [];
-      person.phones
-        .sort((a, b) => a.order - b.order)
-        .forEach((p) => {
-          if (!sortedPhones.includes(p.value)) sortedPhones.push(p.value);
-        });
+                  return Array.from(map.values())
+                    .sort((a, b) => a.index - b.index)
+                    .map((person) => {
+                      const sortedPhones: string[] = [];
+                      person.phones
+                        .sort((a, b) => a.order - b.order)
+                        .forEach((p) => {
+                          if (!sortedPhones.includes(p.value)) sortedPhones.push(p.value);
+                        });
 
-      const sortedEmails: string[] = [];
-      person.emails
-        .sort((a, b) => a.order - b.order)
-        .forEach((e) => {
-          if (!sortedEmails.includes(e.value)) sortedEmails.push(e.value);
-        });
+                      const sortedEmails: string[] = [];
+                      person.emails
+                        .sort((a, b) => a.order - b.order)
+                        .forEach((e) => {
+                          if (!sortedEmails.includes(e.value)) sortedEmails.push(e.value);
+                        });
 
-      if (
-        sortedPhones.length === 0 &&
-        sortedEmails.length === 0 &&
-        !person.fname &&
-        !person.lname &&
-        !person.fullName
-      ) {
-        return null;
-      }
+                      if (
+                        sortedPhones.length === 0 &&
+                        sortedEmails.length === 0 &&
+                        !person.fname &&
+                        !person.lname &&
+                        !person.fullName
+                      ) {
+                        return null;
+                      }
 
-      const displayName =
-        person.fullName || [person.fname, person.lname].filter(Boolean).join(' ');
+                      const displayName =
+                        person.fullName || [person.fname, person.lname].filter(Boolean).join(' ');
 
-      return (
-        <div
-          key={`${roleLabel}-${person.index}`}
-          className="bg-slate-950 p-4 rounded-xl border border-slate-800"
-        >
-          <p className="text-xs font-semibold text-indigo-400 mb-3 flex items-center gap-1.5">
-            <User className="w-3.5 h-3.5" /> {roleLabel} {person.index}
-            {displayName && (
-              <span className="text-slate-300 font-medium ml-1">— {displayName}</span>
-            )}
-          </p>
+                      return (
+                        <div
+                          key={`${roleLabel}-${person.index}`}
+                          className="bg-slate-950 p-4 rounded-xl border border-slate-800"
+                        >
+                          <p className="text-xs font-semibold text-indigo-400 mb-3 flex items-center gap-1.5">
+                            <User className="w-3.5 h-3.5" /> {roleLabel} {person.index}
+                            {displayName && (
+                              <span className="text-slate-300 font-medium ml-1">— {displayName}</span>
+                            )}
+                          </p>
 
-          {/* Phones */}
-          {sortedPhones.length > 0 ? (
-            <div className="flex flex-col gap-2 mb-3">
-              {sortedPhones.map((phone, idx) => (
-                <div
-                  key={idx}
-                  className="flex items-center justify-between bg-slate-900 p-2.5 rounded-lg border border-slate-800"
-                >
-                  <span className="text-sm font-medium text-slate-200">{phone}</span>
-                  <button
-                    onClick={() =>
-                      openCallModal(phone, selectedClaim, displayName, roleLabel)
-                    }
-                    className="bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
-                  >
-                    <PhoneCall className="w-3.5 h-3.5" /> Dial
-                  </button>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-sm text-slate-500 italic mb-2">No phones</p>
-          )}
+                          {/* Phones */}
+                          {sortedPhones.length > 0 ? (
+                            <div className="flex flex-col gap-2 mb-3">
+                              {sortedPhones.map((phone, idx) => (
+                                <div
+                                  key={idx}
+                                  className="flex items-center justify-between bg-slate-900 p-2.5 rounded-lg border border-slate-800"
+                                >
+                                  <span className="text-sm font-medium text-slate-200">{phone}</span>
+                                  <button
+                                    onClick={() =>
+                                      openCallModal(phone, selectedClaim, displayName, roleLabel)
+                                    }
+                                    className="bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
+                                  >
+                                    <PhoneCall className="w-3.5 h-3.5" /> Dial
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-sm text-slate-500 italic mb-2">No phones</p>
+                          )}
 
-          {/* Emails */}
-          {sortedEmails.length > 0 ? (
-            <div className="flex flex-col gap-2">
-              {sortedEmails.map((email, idx) => (
-                <div
-                  key={idx}
-                  className="flex items-center justify-between bg-slate-900 p-2.5 rounded-lg border border-slate-800"
-                >
-                  <span className="text-sm font-medium text-slate-200 truncate max-w-[180px]">
-                    {email}
-                  </span>
-                  <button
-                    onClick={() =>
-                      openEmailModal(email, selectedClaim, 'relative', displayName)
-                    }
-                    className="bg-indigo-500/20 text-indigo-400 hover:bg-indigo-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
-                  >
-                    <Mail className="w-3.5 h-3.5" /> Email
-                  </button>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-sm text-slate-500 italic">No emails recorded</p>
-          )}
-        </div>
-      );
-    });
-};
+                          {/* Emails */}
+                          {sortedEmails.length > 0 ? (
+                            <div className="flex flex-col gap-2">
+                              {sortedEmails.map((email, idx) => (
+                                <div
+                                  key={idx}
+                                  className="flex items-center justify-between bg-slate-900 p-2.5 rounded-lg border border-slate-800"
+                                >
+                                  <span className="text-sm font-medium text-slate-200 truncate max-w-[180px]">
+                                    {email}
+                                  </span>
+                                  <button
+                                    onClick={() =>
+                                      openEmailModal(email, selectedClaim, 'relative', displayName)
+                                    }
+                                    className="bg-indigo-500/20 text-indigo-400 hover:bg-indigo-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
+                                  >
+                                    <Mail className="w-3.5 h-3.5" /> Email
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-sm text-slate-500 italic">No emails recorded</p>
+                          )}
+                        </div>
+                      );
+                    });
+                };
 
                 return (
                   <>
@@ -1204,21 +1261,21 @@ const closeCallModal = async () => {
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl">
             <div className="p-5 border-b border-slate-800 flex items-start justify-between">
-  <div>
-    <h2 className="text-lg font-bold text-white">
-      {callContactName
-        ? `${callContactName}${callContactRole ? ` (${callContactRole} of ${selectedClaim.o1_fname} ${selectedClaim.o1_lname})` : ''}`
-        : `${selectedClaim.o1_fname} ${selectedClaim.o1_lname}`}
-    </h2>
-    <p className="text-sm text-slate-400 mt-0.5">{callPhone}</p>
-    <p className="text-xs text-slate-500 mt-1">
-      {selectedClaim.prop_address} • {selectedClaim.county}
-    </p>
-  </div>
-  <button onClick={closeCallModal} className="text-slate-400 hover:text-white p-2">
-    <X className="w-5 h-5" />
-  </button>
-</div>
+              <div>
+                <h2 className="text-lg font-bold text-white">
+                  {callContactName
+                    ? `${callContactName}${callContactRole ? ` (${callContactRole} of ${selectedClaim.o1_fname} ${selectedClaim.o1_lname})` : ''}`
+                    : `${selectedClaim.o1_fname} ${selectedClaim.o1_lname}`}
+                </h2>
+                <p className="text-sm text-slate-400 mt-0.5">{callPhone}</p>
+                <p className="text-xs text-slate-500 mt-1">
+                  {selectedClaim.prop_address} • {selectedClaim.county}
+                </p>
+              </div>
+              <button onClick={closeCallModal} className="text-slate-400 hover:text-white p-2">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
 
             <div className="p-5 border-b border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-4">
@@ -1282,66 +1339,67 @@ const closeCallModal = async () => {
           </div>
         </div>
       )}
+
       {/* EMAIL MODAL */}
-{isEmailModalOpen && selectedClaim && (
-  <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-    <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl">
-      <div className="p-5 border-b border-slate-800 flex items-start justify-between">
-        <div>
-          <h2 className="text-lg font-bold text-white">
-            Send Email – {emailType === 'owner' ? 'Owner' : 'Relative / Associate'}
-          </h2>
-          <p className="text-sm text-slate-400 mt-0.5">{emailTo}</p>
-          {emailRecipientName && (
-            <p className="text-xs text-slate-500 mt-1">{emailRecipientName}</p>
-          )}
-        </div>
-        <button onClick={() => setIsEmailModalOpen(false)} className="text-slate-400 hover:text-white p-2">
-          <X className="w-5 h-5" />
-        </button>
-      </div>
+      {isEmailModalOpen && selectedClaim && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl">
+            <div className="p-5 border-b border-slate-800 flex items-start justify-between">
+              <div>
+                <h2 className="text-lg font-bold text-white">
+                  Send Email – {emailType === 'owner' ? 'Owner' : 'Relative / Associate'}
+                </h2>
+                <p className="text-sm text-slate-400 mt-0.5">{emailTo}</p>
+                {emailRecipientName && (
+                  <p className="text-xs text-slate-500 mt-1">{emailRecipientName}</p>
+                )}
+              </div>
+              <button onClick={() => setIsEmailModalOpen(false)} className="text-slate-400 hover:text-white p-2">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
 
-      <div className="p-5 space-y-4">
-        <div>
-          <label className="text-xs font-semibold text-slate-400 mb-1.5 block">Subject</label>
-          <input
-            type="text"
-            value={emailSubject}
-            onChange={(e) => setEmailSubject(e.target.value)}
-            className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500"
-          />
-        </div>
+            <div className="p-5 space-y-4">
+              <div>
+                <label className="text-xs font-semibold text-slate-400 mb-1.5 block">Subject</label>
+                <input
+                  type="text"
+                  value={emailSubject}
+                  onChange={(e) => setEmailSubject(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500"
+                />
+              </div>
 
-        <div>
-          <label className="text-xs font-semibold text-slate-400 mb-1.5 block">Email Body</label>
-          <textarea
-            value={emailBody}
-            onChange={(e) => setEmailBody(e.target.value)}
-            rows={16}
-            className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-sm text-slate-200 focus:outline-none focus:border-indigo-500 resize-none"
-          />
-        </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-400 mb-1.5 block">Email Body</label>
+                <textarea
+                  value={emailBody}
+                  onChange={(e) => setEmailBody(e.target.value)}
+                  rows={16}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-sm text-slate-200 focus:outline-none focus:border-indigo-500 resize-none"
+                />
+              </div>
 
-        <div className="flex justify-end gap-3 pt-2">
-          <button
-            onClick={() => setIsEmailModalOpen(false)}
-            className="px-5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm font-semibold rounded-xl"
-          >
-            Cancel
-          </button>
-          <button
-            onClick={sendEmail}
-            disabled={isSendingEmail}
-            className="flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-semibold rounded-xl"
-          >
-            <Send className="w-4 h-4" />
-            {isSendingEmail ? 'Sending...' : 'Send Email'}
-          </button>
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  onClick={() => setIsEmailModalOpen(false)}
+                  className="px-5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm font-semibold rounded-xl"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={sendEmail}
+                  disabled={isSendingEmail}
+                  className="flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-semibold rounded-xl"
+                >
+                  <Send className="w-4 h-4" />
+                  {isSendingEmail ? 'Sending...' : 'Send Email'}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
-      </div>
-    </div>
-  </div>
-)}
+      )}
 
       {/* DELETE CONFIRMATION */}
       {isDeleteConfirmOpen && (
@@ -1380,6 +1438,59 @@ const closeCallModal = async () => {
                 className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white text-sm font-semibold rounded-xl transition"
               >
                 {isDeleting ? 'Deleting...' : 'Yes, Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* BULK ASSIGN MODAL */}
+      {isAssignModalOpen && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-6">
+            <h3 className="text-lg font-bold text-white mb-1">
+              Assign {selectedIds.length} Claim{selectedIds.length > 1 ? 's' : ''}
+            </h3>
+            <p className="text-sm text-slate-400 mb-5">
+              Choose an agent to assign the selected claims to.
+            </p>
+
+            <div className="mb-6">
+              <label className="text-xs text-slate-400 block mb-1.5">Assign to</label>
+              <select
+                value={assignAgentId}
+                onChange={(e) => setAssignAgentId(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500"
+              >
+                <option value="">Select agent...</option>
+                <option value="unassigned">Unassigned</option>
+                {teamMembers
+                  .filter((m) => m.role === 'agent' || m.role === 'manager')
+                  .map((member) => (
+                    <option key={member.id} value={member.id}>
+                      {member.full_name || 'Unnamed'} ({member.role})
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            <div className="flex justify-end gap-3">
+              <button
+                onClick={() => {
+                  setIsAssignModalOpen(false);
+                  setAssignAgentId('');
+                }}
+                disabled={isBulkAssigning}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-sm font-semibold rounded-xl"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleBulkAssign}
+                disabled={isBulkAssigning || !assignAgentId}
+                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-semibold rounded-xl"
+              >
+                {isBulkAssigning ? 'Assigning...' : 'Assign Claims'}
               </button>
             </div>
           </div>
