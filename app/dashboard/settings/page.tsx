@@ -32,17 +32,21 @@ export default function SettingsPage() {
   const [inviteRole, setInviteRole] = useState('agent');
   const [inviting, setInviting] = useState(false);
 
-  const isAdmin = profile?.role !== 'agent';
-  
-  const fetchTeamMembers = async (companyId: string) => {
-  const { data: teamData } = await supabase
-    .from('profiles')
-    .select('id, full_name, role, created_at')
-    .eq('company_id', companyId)
-    .order('created_at', { ascending: true });
+  // Tessa Voice
+  const [activatingVoice, setActivatingVoice] = useState(false);
 
-  if (teamData) setTeam(teamData);
-};
+  const isAdmin = profile?.role !== 'agent';
+
+  const fetchTeamMembers = async (companyId: string) => {
+    const { data: teamData } = await supabase
+      .from('profiles')
+      .select('id, full_name, role, created_at')
+      .eq('company_id', companyId)
+      .order('created_at', { ascending: true });
+
+    if (teamData) setTeam(teamData);
+  };
+
   useEffect(() => {
     const load = async () => {
       const { data: { session } } = await supabase.auth.getSession();
@@ -180,6 +184,40 @@ export default function SettingsPage() {
     }
   };
 
+  // ===== TESSA VOICE ACTIVATION =====
+  const activateVoiceCalling = async () => {
+    setActivatingVoice(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) {
+        throw new Error('Please sign in again.');
+      }
+
+      const res = await fetch('/api/twilio/subaccount', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
+
+      const result = await res.json();
+      if (!res.ok) {
+        throw new Error(result.error || 'Failed to activate Tessa Voice');
+      }
+
+      setCompany({
+        ...company,
+        twilio_subaccount_sid: 'active',
+      });
+
+      showMessage('success', result.message || 'Tessa Voice is now active!');
+    } catch (err: any) {
+      showMessage('error', err.message);
+    } finally {
+      setActivatingVoice(false);
+    }
+  };
+
   // ===== INVITE MEMBER =====
   const handleInvite = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -253,11 +291,13 @@ export default function SettingsPage() {
 
         {/* Message */}
         {message && (
-          <div className={`mb-6 px-4 py-3 rounded-xl text-sm font-medium flex items-center gap-2 ${
-            message.type === 'success'
-              ? 'bg-emerald-900/30 text-emerald-400 border border-emerald-500/30'
-              : 'bg-rose-900/30 text-rose-400 border border-rose-500/30'
-          }`}>
+          <div
+            className={`mb-6 px-4 py-3 rounded-xl text-sm font-medium flex items-center gap-2 ${
+              message.type === 'success'
+                ? 'bg-emerald-900/30 text-emerald-400 border border-emerald-500/30'
+                : 'bg-rose-900/30 text-rose-400 border border-rose-500/30'
+            }`}
+          >
             {message.type === 'success' && <CheckCircle2 className="w-4 h-4" />}
             {message.text}
           </div>
@@ -265,13 +305,38 @@ export default function SettingsPage() {
 
         {/* Tabs */}
         <div className="flex gap-2 mb-6 overflow-x-auto pb-1">
-          <TabButton active={activeTab === 'profile'} onClick={() => setActiveTab('profile')} icon={<User className="w-4 h-4" />} label="My Profile" />
+          <TabButton
+            active={activeTab === 'profile'}
+            onClick={() => setActiveTab('profile')}
+            icon={<User className="w-4 h-4" />}
+            label="My Profile"
+          />
           {isAdmin && (
             <>
-              <TabButton active={activeTab === 'company'} onClick={() => setActiveTab('company')} icon={<Building2 className="w-4 h-4" />} label="Company" />
-              <TabButton active={activeTab === 'team'} onClick={() => setActiveTab('team')} icon={<Users className="w-4 h-4" />} label="Team" />
-              <TabButton active={activeTab === 'email'} onClick={() => setActiveTab('email')} icon={<Mail className="w-4 h-4" />} label="Email Settings" />
-              <TabButton active={activeTab === 'phone'} onClick={() => setActiveTab('phone')} icon={<Phone className="w-4 h-4" />} label="Phone Numbers" />
+              <TabButton
+                active={activeTab === 'company'}
+                onClick={() => setActiveTab('company')}
+                icon={<Building2 className="w-4 h-4" />}
+                label="Company"
+              />
+              <TabButton
+                active={activeTab === 'team'}
+                onClick={() => setActiveTab('team')}
+                icon={<Users className="w-4 h-4" />}
+                label="Team"
+              />
+              <TabButton
+                active={activeTab === 'email'}
+                onClick={() => setActiveTab('email')}
+                icon={<Mail className="w-4 h-4" />}
+                label="Email Settings"
+              />
+              <TabButton
+                active={activeTab === 'phone'}
+                onClick={() => setActiveTab('phone')}
+                icon={<Phone className="w-4 h-4" />}
+                label="Phone Numbers"
+              />
             </>
           )}
         </div>
@@ -338,13 +403,35 @@ export default function SettingsPage() {
                     ${Number(company?.wallet_balance || 0).toFixed(2)}
                   </div>
                 </div>
-                <div>
-                  <label className="text-xs text-slate-400 block mb-1.5">Twilio Subaccount</label>
-                  <div className="bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-slate-400 truncate">
-                    {company?.twilio_subaccount_sid || 'Not connected'}
+
+                {/* TESSA VOICE CALLING */}
+                <div className="md:col-span-2">
+                  <label className="text-xs text-slate-400 block mb-1.5">
+                    Tessa Voice Calling
+                  </label>
+                  <div className="bg-slate-950 border border-slate-700 rounded-xl px-4 py-2.5 text-sm flex items-center justify-between">
+                    {company?.twilio_subaccount_sid ? (
+                      <span className="text-emerald-400 font-medium flex items-center gap-2">
+                        <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                        Active & Ready
+                      </span>
+                    ) : (
+                      <>
+                        <span className="text-slate-400">Not activated</span>
+                        <button
+                          type="button"
+                          onClick={activateVoiceCalling}
+                          disabled={activatingVoice}
+                          className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold px-3.5 py-1.5 rounded-lg transition"
+                        >
+                          {activatingVoice ? 'Activating...' : 'Activate Calling'}
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
+
               <button
                 onClick={saveCompany}
                 disabled={saving || !companyName.trim()}
@@ -437,15 +524,15 @@ export default function SettingsPage() {
               </div>
 
               <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 text-xs text-slate-400">
-  <p className="font-medium text-slate-300 mb-1">How this works</p>
-  <p>
-    <strong>Sender Name</strong> appears as the name people see in their inbox.
-    <br />
-    <strong>Sender Email</strong> is used as the Reply-To address (where replies go).
-    <br />
-    Emails are sent through Tessa’s verified domain until you add your own domain later.
-  </p>
-</div>
+                <p className="font-medium text-slate-300 mb-1">How this works</p>
+                <p>
+                  <strong>Sender Name</strong> appears as the name people see in their inbox.
+                  <br />
+                  <strong>Sender Email</strong> is used as the Reply-To address (where replies go).
+                  <br />
+                  Emails are sent through Tessa’s verified domain until you add your own domain later.
+                </p>
+              </div>
 
               <button
                 onClick={saveEmailSettings}
@@ -465,15 +552,17 @@ export default function SettingsPage() {
                 <div>
                   <h2 className="text-lg font-semibold text-white">Phone Numbers</h2>
                   <p className="text-sm text-slate-400 mt-1">
-                    Twilio numbers currently connected to this workspace.
+                    Dedicated business phone lines active in your Tessa CRM workspace.
                   </p>
                 </div>
                 <button
-                  onClick={() => alert('Phone number purchasing will be available after the wallet system is completed.')}
+                  onClick={() =>
+                    alert('Adding dedicated phone lines will be available once wallet top-ups are enabled.')
+                  }
                   className="flex items-center gap-1.5 text-xs bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5 rounded-lg font-medium"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  Buy Number
+                  Add Phone Line
                 </button>
               </div>
 
@@ -491,7 +580,9 @@ export default function SettingsPage() {
                     >
                       <div>
                         <p className="text-sm font-medium text-white">{phone.phone_number}</p>
-                        <p className="text-xs text-slate-400">{phone.friendly_name || 'No friendly name'}</p>
+                        <p className="text-xs text-slate-400">
+                          {phone.friendly_name || 'No friendly name'}
+                        </p>
                       </div>
                       <div className="text-xs text-slate-500">
                         {phone.twilio_sid ? 'Connected' : 'Not linked'}
@@ -511,7 +602,10 @@ export default function SettingsPage() {
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-6">
             <div className="flex items-center justify-between mb-5">
               <h3 className="text-lg font-bold text-white">Invite Team Member</h3>
-              <button onClick={() => setIsInviteOpen(false)} className="text-slate-400 hover:text-white">
+              <button
+                onClick={() => setIsInviteOpen(false)}
+                className="text-slate-400 hover:text-white"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -543,7 +637,8 @@ export default function SettingsPage() {
               </div>
 
               <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-slate-400">
-                The person will receive an invitation. After they create an account with this email, you can link them to your company.
+                The person will receive an invitation. After they create an account with this email,
+                they will be linked to your company automatically.
               </div>
 
               <div className="flex gap-3 pt-2">

@@ -1,45 +1,120 @@
 import { NextResponse } from 'next/server';
+import { createClient } from '@supabase/supabase-js';
 import twilio from 'twilio';
 
-export async function GET(request: Request) {
+const AccessToken = twilio.jwt.AccessToken;
+const VoiceGrant = AccessToken.VoiceGrant;
+
+export async function GET(req: Request) {
   try {
-    const AccessToken = twilio.jwt.AccessToken;
-    const VoiceGrant = AccessToken.VoiceGrant;
+    const authHeader = req.headers.get('authorization');
+    const token = authHeader?.replace('Bearer ', '').trim();
 
-    // Pull secure credentials from .env.local
-    const twilioAccountSid = process.env.TWILIO_ACCOUNT_SID;
-    const twilioApiKey = process.env.TWILIO_API_KEY;
-    const twilioApiSecret = process.env.TWILIO_API_SECRET;
-    const twilioTwimlAppSid = process.env.TWILIO_TWIML_APP_SID;
-
-    if (!twilioAccountSid || !twilioApiKey || !twilioApiSecret || !twilioTwimlAppSid) {
+    if (!token) {
       return NextResponse.json(
-        { error: 'Missing Twilio Voice configuration in environment variables.' }, 
-        { status: 500 }
+        { error: 'Unauthorized. Please sign in again.' },
+        { status: 401 }
       );
     }
 
-    // Generate a unique digital identity for the agent's browser session
-    const identity = 'tessa_agent_' + Math.random().toString(36).substring(7);
+    const supabase = createClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.SUPABASE_SERVICE_ROLE_KEY!,
+      { auth: { autoRefreshToken: false, persistSession: false } }
+    );
 
-    // Create the Voice Grant explicitly tying the browser to your Twilio App
+    const { data: { user }, error: authError } = await supabase.auth.getUser(token);
+    if (authError || !user) {
+      return NextResponse.json(
+        { error: 'Invalid or expired session.' },
+        { status: 401 }
+      );
+    }
+
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('company_id, full_name')
+      .eq('id', user.id)
+      .single();
+
+    if (!profile?.company_id) {
+      return NextResponse.json(
+        { error: 'Workspace profile not found.' },
+        { status: 403 }
+      );
+    }
+
+    const { data: company } = await supabase
+      .from('companies')
+      .select(`
+        id,
+        company_name,
+        wallet_balance,
+        twilio_subaccount_sid,
+        twilio_api_key_sid,
+        twilio_api_key_secret,
+        twilio_twiml_app_sid
+      `)
+      .eq('id', profile.company_id)
+      .single();
+
+    if (!company) {
+      return NextResponse.json(
+        { error: 'Company workspace not found.' },
+        { status: 404 }
+      );
+    }
+
+    // 1. Tessa Voice must be activated
+    if (
+      !company.twilio_subaccount_sid ||
+      !company.twilio_api_key_sid ||
+      !company.twilio_api_key_secret ||
+      !company.twilio_twiml_app_sid
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            'Tessa Voice is not activated yet. Ask an Admin to activate it in Settings → Company.',
+        },
+        { status: 400 }
+      );
+    }
+
+    // 2. Wallet must have funds
+    if (Number(company.wallet_balance || 0) <= 0) {
+      return NextResponse.json(
+        {
+          error:
+            'Insufficient wallet balance. Please add funds to your Tessa CRM wallet to place calls.',
+        },
+        { status: 402 }
+      );
+    }
+
+    // 3. Create access token using the company's private credentials
+    const accessToken = new AccessToken(
+      company.twilio_subaccount_sid,
+      company.twilio_api_key_sid,
+      company.twilio_api_key_secret,
+      { identity: profile.full_name || user.id, ttl: 3600 }
+    );
+
     const voiceGrant = new VoiceGrant({
-      outgoingApplicationSid: twilioTwimlAppSid,
-      incomingAllow: false, // Outbound dialer only for now
+      outgoingApplicationSid: company.twilio_twiml_app_sid,
+      incomingAllow: true,
     });
 
-    // Sign the token
-    const token = new AccessToken(
-      twilioAccountSid,
-      twilioApiKey,
-      twilioApiSecret,
-      { identity }
-    );
-    
-    token.addGrant(voiceGrant);
+    accessToken.addGrant(voiceGrant);
 
-    return NextResponse.json({ token: token.toJwt(), identity });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({
+      token: accessToken.toJwt(),
+    });
+  } catch (err: any) {
+    console.error('Tessa Voice token error:', err);
+    return NextResponse.json(
+      { error: 'Unable to start calling right now. Please try again.' },
+      { status: 500 }
+    );
   }
 }

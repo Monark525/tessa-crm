@@ -449,36 +449,61 @@ www.tessaholdingsgroup.com`);
   };
 
   const startCall = async () => {
-    try {
-      setCallStatus('Connecting');
-      const cleanDigits = callPhone.replace(/\D/g, '');
-      const formattedNumber = cleanDigits.startsWith('1') ? `+${cleanDigits}` : `+1${cleanDigits}`;
+  try {
+    setCallStatus('Connecting');
+    const cleanDigits = callPhone.replace(/\D/g, '');
+    const formattedNumber = cleanDigits.startsWith('1')
+      ? `+${cleanDigits}`
+      : `+1${cleanDigits}`;
 
-      const response = await fetch('/api/twilio/token');
-      const data = await response.json();
-      if (data.error) throw new Error(data.error);
-
-      const device = new Device(data.token);
-      const call = await device.connect({ params: { To: formattedNumber } });
-
-      call.on('accept', () => setCallStatus('In Call'));
-      call.on('disconnect', () => {
-        setCallStatus('Ended');
-        setActiveCall(null);
-      });
-      call.on('error', (error: any) => {
-        console.error('Twilio Error:', error);
-        setCallStatus('Idle');
-        alert(`Call failed: ${error.message}`);
-      });
-
-      setActiveCall(call);
-    } catch (error: any) {
-      console.error('Setup Error:', error);
-      setCallStatus('Idle');
-      alert(`Could not start call: ${error.message}`);
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token) {
+      throw new Error('Please sign in again.');
     }
-  };
+
+    const response = await fetch('/api/twilio/token', {
+      headers: {
+        Authorization: `Bearer ${session.access_token}`,
+      },
+    });
+
+    const data = await response.json();
+    if (!response.ok || data.error) {
+      throw new Error(data.error || 'Unable to initialize calling.');
+    }
+
+    const device = new Device(data.token, {
+      logLevel: 1,
+    });
+
+    await device.register();
+
+    const call = await device.connect({
+      params: { To: formattedNumber },
+    });
+
+    call.on('accept', () => setCallStatus('In Call'));
+    call.on('disconnect', () => {
+      setCallStatus('Ended');
+      setActiveCall(null);
+    });
+    call.on('error', (error: any) => {
+      console.error('Voice connection error:', error);
+      setCallStatus('Idle');
+      const cleanMsg = (error?.message || 'Connection interrupted')
+        .replace(/twilio/gi, 'Tessa Voice');
+      alert(`Call failed: ${cleanMsg}`);
+    });
+
+    setActiveCall(call);
+  } catch (error: any) {
+    console.error('Voice setup error:', error);
+    setCallStatus('Idle');
+    const cleanMsg = (error?.message || 'Unable to start call')
+      .replace(/twilio/gi, 'Tessa Voice');
+    alert(`Could not start call: ${cleanMsg}`);
+  }
+};
 
   const endCall = () => {
     if (activeCall) {
