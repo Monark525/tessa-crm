@@ -51,6 +51,7 @@ export async function GET(req: Request) {
         company_name,
         wallet_balance,
         twilio_subaccount_sid,
+        twilio_subaccount_token,
         twilio_api_key_sid,
         twilio_api_key_secret,
         twilio_twiml_app_sid
@@ -92,12 +93,34 @@ export async function GET(req: Request) {
       );
     }
 
-    // 3. Create access token using the company's private credentials
+    // 3. Ensure the voice app always points to the live HTTPS URL (never localhost)
+    const envSiteUrl = process.env.NEXT_PUBLIC_SITE_URL || '';
+    const origin =
+      envSiteUrl && !envSiteUrl.includes('localhost') && !envSiteUrl.includes('127.0.0.1')
+        ? envSiteUrl.replace(/\/$/, '')
+        : 'https://tessa-crm-one.vercel.app';
+
+    if (company.twilio_subaccount_token) {
+      const subClient = twilio(
+        company.twilio_subaccount_sid,
+        company.twilio_subaccount_token
+      );
+      await subClient.applications(company.twilio_twiml_app_sid).update({
+        voiceUrl: `${origin}/api/twilio/voice`,
+        voiceMethod: 'POST',
+      });
+    }
+
+    // 4. Create access token using the company's private credentials
+    const safeIdentity =
+      (profile.full_name || user.id).replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 64) ||
+      user.id;
+
     const accessToken = new AccessToken(
       company.twilio_subaccount_sid,
       company.twilio_api_key_sid,
       company.twilio_api_key_secret,
-      { identity: profile.full_name || user.id, ttl: 3600 }
+      { identity: safeIdentity, ttl: 3600 }
     );
 
     const voiceGrant = new VoiceGrant({

@@ -5,7 +5,8 @@ import { useRouter } from 'next/navigation';
 import { supabase } from '../../../lib/supabase';
 import {
   Settings, ArrowLeft, Building2, Users, Mail, Phone,
-  User, Shield, Save, Plus, CheckCircle2, X, Send
+  User, Shield, Save, Plus, CheckCircle2, X, Send,
+  Search, MapPin, Loader2
 } from 'lucide-react';
 
 export default function SettingsPage() {
@@ -34,6 +35,13 @@ export default function SettingsPage() {
 
   // Tessa Voice
   const [activatingVoice, setActivatingVoice] = useState(false);
+
+  // Phone Line Search & Purchase States
+  const [isBuyLineOpen, setIsBuyLineOpen] = useState(false);
+  const [areaCodeQuery, setAreaCodeQuery] = useState('');
+  const [searchingNumbers, setSearchingNumbers] = useState(false);
+  const [availableNumbers, setAvailableNumbers] = useState<any[]>([]);
+  const [buyingNumber, setBuyingNumber] = useState<string | null>(null);
 
   const isAdmin = profile?.role !== 'agent';
 
@@ -215,6 +223,74 @@ export default function SettingsPage() {
       showMessage('error', err.message);
     } finally {
       setActivatingVoice(false);
+    }
+  };
+
+  // ===== PHONE LINE SEARCH & PURCHASE =====
+  const handleSearchNumbers = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setSearchingNumbers(true);
+    setAvailableNumbers([]);
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const params = new URLSearchParams({ country: 'US' });
+      if (areaCodeQuery.trim()) {
+        params.set('areaCode', areaCodeQuery.trim());
+      }
+
+      const res = await fetch(`/api/twilio/numbers/search?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${session?.access_token}` },
+      });
+      const result = await res.json();
+
+      if (!res.ok) throw new Error(result.error || 'Unable to search available lines.');
+      setAvailableNumbers(result.numbers || []);
+
+      if (!result.numbers || result.numbers.length === 0) {
+        showMessage('error', 'No available lines found for that area code. Try another 3-digit area code.');
+      }
+    } catch (err: any) {
+      showMessage('error', err.message);
+    } finally {
+      setSearchingNumbers(false);
+    }
+  };
+
+  const handleBuyNumber = async (num: any) => {
+    setBuyingNumber(num.phoneNumber);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await fetch('/api/twilio/numbers/buy', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session?.access_token}`,
+        },
+        body: JSON.stringify({
+          phoneNumber: num.phoneNumber,
+          friendlyName: num.friendlyName,
+          locality: num.locality,
+          region: num.region,
+        }),
+      });
+
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.error || 'Failed to activate phone line.');
+
+      if (result.phoneNumber) {
+        setPhoneNumbers((prev: any[]) => [result.phoneNumber, ...prev]);
+      }
+      if (typeof result.newBalance === 'number') {
+        setCompany((prev: any) => ({ ...prev, wallet_balance: result.newBalance }));
+      }
+
+      setAvailableNumbers((prev) => prev.filter((n) => n.phoneNumber !== num.phoneNumber));
+      showMessage('success', result.message || 'New phone line activated!');
+    } catch (err: any) {
+      showMessage('error', err.message);
+    } finally {
+      setBuyingNumber(null);
     }
   };
 
@@ -548,45 +624,146 @@ export default function SettingsPage() {
           {/* PHONE NUMBERS */}
           {activeTab === 'phone' && isAdmin && (
             <div className="space-y-6">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <h2 className="text-lg font-semibold text-white">Phone Numbers</h2>
                   <p className="text-sm text-slate-400 mt-1">
-                    Dedicated business phone lines active in your Tessa CRM workspace.
+                    Manage dedicated business phone lines active in your Tessa CRM workspace.
                   </p>
                 </div>
                 <button
-                  onClick={() =>
-                    alert('Adding dedicated phone lines will be available once wallet top-ups are enabled.')
-                  }
-                  className="flex items-center gap-1.5 text-xs bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5 rounded-lg font-medium"
+                  type="button"
+                  onClick={() => {
+                    setIsBuyLineOpen(!isBuyLineOpen);
+                    if (!isBuyLineOpen && availableNumbers.length === 0) {
+                      handleSearchNumbers();
+                    }
+                  }}
+                  className="flex items-center gap-1.5 text-xs bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 rounded-xl font-semibold transition self-start sm:self-auto"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  Add Phone Line
+                  <Plus className="w-4 h-4" />
+                  {isBuyLineOpen ? 'Close Line Finder' : 'Get New Line'}
                 </button>
               </div>
 
+              {/* Search & Purchase Panel */}
+              {isBuyLineOpen && (
+                <div className="bg-slate-950 border border-indigo-500/30 rounded-2xl p-5 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-800">
+                    <div>
+                      <h3 className="text-sm font-semibold text-white">Add a Dedicated Business Line</h3>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        Local US/Canada voice-enabled lines • <span className="text-emerald-400 font-semibold">$2.00 / month</span> billed from workspace wallet
+                      </p>
+                    </div>
+                    <div className="text-xs bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-lg text-slate-300">
+                      Wallet Balance:{' '}
+                      <span className="font-bold text-emerald-400">
+                        ${Number(company?.wallet_balance || 0).toFixed(2)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <form onSubmit={handleSearchNumbers} className="flex flex-col sm:flex-row gap-3">
+                    <div className="relative flex-1">
+                      <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        maxLength={3}
+                        placeholder="Enter 3-digit area code (e.g. 305, 404, 704) or leave blank..."
+                        value={areaCodeQuery}
+                        onChange={(e) => setAreaCodeQuery(e.target.value.replace(/\D/g, ''))}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-10 pr-4 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={searchingNumbers}
+                      className="flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-semibold px-5 py-2.5 rounded-xl transition"
+                    >
+                      {searchingNumbers ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          Searching...
+                        </>
+                      ) : (
+                        'Search Lines'
+                      )}
+                    </button>
+                  </form>
+
+                  {availableNumbers.length > 0 && (
+                    <div className="divide-y divide-slate-800 border border-slate-800 rounded-xl overflow-hidden bg-slate-900/60">
+                      {availableNumbers.map((num) => (
+                        <div
+                          key={num.phoneNumber}
+                          className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-900 transition"
+                        >
+                          <div>
+                            <p className="text-sm font-bold text-white">
+                              {num.friendlyName || num.phoneNumber}
+                            </p>
+                            <p className="text-xs text-slate-400 flex items-center gap-1 mt-0.5">
+                              <MapPin className="w-3 h-3 text-indigo-400" />
+                              {[num.locality, num.region].filter(Boolean).join(', ') || 'US Local Line'}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <span className="text-xs font-semibold text-slate-300">$2.00/mo</span>
+                            <button
+                              type="button"
+                              onClick={() => handleBuyNumber(num)}
+                              disabled={buyingNumber === num.phoneNumber}
+                              className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold px-4 py-2 rounded-lg transition flex items-center gap-1.5"
+                            >
+                              {buyingNumber === num.phoneNumber ? (
+                                <>
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  Activating...
+                                </>
+                              ) : (
+                                'Activate Line'
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Active Workspace Phone Lines */}
               {phoneNumbers.length === 0 ? (
-                <div className="bg-slate-950 border border-slate-800 rounded-xl p-8 text-center">
-                  <Phone className="w-8 h-8 text-slate-600 mx-auto mb-3" />
-                  <p className="text-sm text-slate-400">No phone numbers connected yet.</p>
+                <div className="bg-slate-950 border border-dashed border-slate-800 rounded-2xl p-8 text-center">
+                  <Phone className="w-8 h-8 text-slate-600 mx-auto mb-2" />
+                  <p className="text-sm font-medium text-slate-300">No active phone lines yet</p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Click <span className="text-indigo-400 font-semibold">Get New Line</span> above to assign a dedicated Caller ID to your Tessa CRM workspace.
+                  </p>
                 </div>
               ) : (
-                <div className="space-y-2">
-                  {phoneNumbers.map((phone) => (
+                <div className="space-y-3">
+                  {phoneNumbers.map((item: any) => (
                     <div
-                      key={phone.id}
-                      className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl px-4 py-3"
+                      key={item.id || item.phone_number}
+                      className="bg-slate-950 border border-slate-800 rounded-xl p-4 flex items-center justify-between"
                     >
-                      <div>
-                        <p className="text-sm font-medium text-white">{phone.phone_number}</p>
-                        <p className="text-xs text-slate-400">
-                          {phone.friendly_name || 'No friendly name'}
-                        </p>
+                      <div className="flex items-center gap-3">
+                        <div className="bg-indigo-600/15 border border-indigo-500/30 p-2.5 rounded-xl text-indigo-400">
+                          <Phone className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <p className="text-sm font-bold text-white">{item.phone_number}</p>
+                          {item.friendly_name && item.friendly_name !== item.phone_number && (
+                            <p className="text-xs text-slate-400 mt-0.5">{item.friendly_name}</p>
+                          )}
+                        </div>
                       </div>
-                      <div className="text-xs text-slate-500">
-                        {phone.twilio_sid ? 'Connected' : 'Not linked'}
-                      </div>
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-950/60 text-emerald-400 border border-emerald-500/30">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                        Active
+                      </span>
                     </div>
                   ))}
                 </div>

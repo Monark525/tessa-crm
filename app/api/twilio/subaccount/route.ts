@@ -80,7 +80,11 @@ export async function POST(req: Request) {
     );
 
     // Twilio requires a public HTTPS URL — never use localhost
-    const origin = process.env.NEXT_PUBLIC_SITE_URL || 'https://tessa-crm-one.vercel.app';
+    const envSiteUrl = process.env.NEXT_PUBLIC_SITE_URL || '';
+    const origin =
+      envSiteUrl && !envSiteUrl.includes('localhost') && !envSiteUrl.includes('127.0.0.1')
+        ? envSiteUrl.replace(/\/$/, '')
+        : 'https://tessa-crm-one.vercel.app';
 
     const subaccount = await masterClient.api.v2010.accounts.create({
       friendlyName: `Tessa Voice – ${company.company_name} (${company.id.slice(0, 8)})`,
