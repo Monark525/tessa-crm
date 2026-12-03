@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import {
   X, Wallet, Plus, Phone, Search, CreditCard,
@@ -63,13 +63,62 @@ export default function WalletModal({
   const [fundAmount, setFundAmount] = useState('50');
   const [addingFunds, setAddingFunds] = useState(false);
 
+  const verifiedSessionRef = useRef<string | null>(null);
+
+  // Automatically verify Stripe Checkout return (?wallet=success&session_id=...)
+  useEffect(() => {
+    if (!companyId || typeof window === 'undefined') return;
+
+    const params = new URLSearchParams(window.location.search);
+    const walletStatus = params.get('wallet');
+    const sessionId = params.get('session_id');
+
+    if (walletStatus === 'success' && sessionId && verifiedSessionRef.current !== sessionId) {
+      verifiedSessionRef.current = sessionId;
+
+      const verifyCheckout = async () => {
+        try {
+          const { data: { session } } = await supabase.auth.getSession();
+          if (!session?.access_token) return;
+
+          const res = await fetch('/api/stripe/verify', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${session.access_token}`,
+            },
+            body: JSON.stringify({ sessionId }),
+          });
+
+          const data = await res.json();
+          if (res.ok && typeof data.newBalance === 'number') {
+            onBalanceUpdate(data.newBalance);
+            if (data.amountAdded) {
+              setSuccess(`Successfully added $${Number(data.amountAdded).toFixed(2)} to your wallet!`);
+            }
+            fetchTransactions();
+          }
+        } catch (err) {
+          console.error('Error verifying wallet top-up:', err);
+        } finally {
+          // Clean query params from URL without reloading
+          const cleanUrl = window.location.pathname;
+          window.history.replaceState({}, '', cleanUrl);
+        }
+      };
+
+      verifyCheckout();
+    } else if (walletStatus === 'cancelled') {
+      const cleanUrl = window.location.pathname;
+      window.history.replaceState({}, '', cleanUrl);
+    }
+  }, [companyId]);
+
   useEffect(() => {
     if (isOpen && companyId) {
       refreshLatestBalance();
       fetchOwnedNumbers();
       fetchTransactions();
-      setError(null);
-      setSuccess(null);
     }
   }, [isOpen, companyId]);
 
@@ -182,7 +231,6 @@ export default function WalletModal({
 
       const newBalance = Number(data.newBalance ?? Number(currentBalance) - 2);
 
-      // Log the debit transaction in ledger
       await supabase.from('wallet_transactions').insert({
         company_id: companyId,
         type: 'debit',

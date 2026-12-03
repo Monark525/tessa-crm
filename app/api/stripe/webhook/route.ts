@@ -4,18 +4,19 @@ import Stripe from 'stripe';
 
 export const runtime = 'nodejs';
 
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
-
 export async function POST(req: Request) {
   const signature = req.headers.get('stripe-signature');
   const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+  const secretKey = process.env.STRIPE_SECRET_KEY;
 
-  if (!signature || !webhookSecret) {
+  if (!signature || !webhookSecret || !secretKey) {
     return NextResponse.json(
-      { error: 'Missing webhook signature or configuration.' },
+      { error: 'Missing Stripe configuration or signature.' },
       { status: 400 }
     );
   }
+
+  const stripe = new Stripe(secretKey);
 
   let event: Stripe.Event;
   try {
@@ -44,7 +45,6 @@ export async function POST(req: Request) {
     );
 
     if (!companyId || !Number.isFinite(amountUsd) || amountUsd <= 0) {
-      console.error('Invalid metadata on completed checkout session:', session.id);
       return NextResponse.json({ received: true });
     }
 
@@ -54,7 +54,18 @@ export async function POST(req: Request) {
       { auth: { autoRefreshToken: false, persistSession: false } }
     );
 
-    // 1. Fetch current wallet balance
+    // 1. Prevent duplicate credits using existing reference_id column
+    const { data: existingTx } = await supabaseAdmin
+      .from('wallet_transactions')
+      .select('id')
+      .eq('reference_id', session.id)
+      .maybeSingle();
+
+    if (existingTx) {
+      return NextResponse.json({ received: true, duplicate: true });
+    }
+
+    // 2. Fetch current wallet balance
     const { data: company, error: fetchError } = await supabaseAdmin
       .from('companies')
       .select('wallet_balance')
@@ -62,14 +73,13 @@ export async function POST(req: Request) {
       .single();
 
     if (fetchError || !company) {
-      console.error('Company not found for wallet credit:', companyId);
       return NextResponse.json({ error: 'Company not found' }, { status: 404 });
     }
 
     const currentBalance = Number(company.wallet_balance || 0);
     const updatedBalance = Number((currentBalance + amountUsd).toFixed(2));
 
-    // 2. Insert into wallet_transactions (unique stripe_session_id blocks duplicate credits)
+    // 3. Insert ledger row using your existing wallet_transactions columns
     const { error: txError } = await supabaseAdmin
       .from('wallet_transactions')
       .insert({
@@ -80,19 +90,15 @@ export async function POST(req: Request) {
         balance_after: updatedBalance,
         description: `Wallet top-up of $${amountUsd.toFixed(2)}`,
         reference_id: session.id,
-        stripe_session_id: session.id,
         created_by: userId,
       });
 
     if (txError) {
-      if (txError.code === '23505') {
-        return NextResponse.json({ received: true, duplicate: true });
-      }
       console.error('Failed to record wallet transaction:', txError);
       return NextResponse.json({ error: 'Database ledger error' }, { status: 500 });
     }
 
-    // 3. Update the company's live wallet balance
+    // 4. Update company wallet balance
     const { error: updateError } = await supabaseAdmin
       .from('companies')
       .update({ wallet_balance: updatedBalance })
