@@ -284,6 +284,15 @@ export default function SettingsPage() {
       if (typeof result.newBalance === 'number') {
         setCompany((prev: any) => ({ ...prev, wallet_balance: result.newBalance }));
       }
+      await supabase.from('wallet_transactions').insert({
+  company_id: profile.company_id,
+  type: 'debit',
+  category: 'phone_purchase',
+  amount: 5.0,
+  balance_after: result.newBalance,
+  description: `Purchased phone number ${num.phoneNumber}`,
+  reference_id: num.phoneNumber,
+});
 
       setAvailableNumbers((prev) => prev.filter((n) => n.phoneNumber !== num.phoneNumber));
       showMessage('success', result.message || 'New phone line activated!');
@@ -653,7 +662,7 @@ export default function SettingsPage() {
                     <div>
                       <h3 className="text-sm font-semibold text-white">Add a Dedicated Business Line</h3>
                       <p className="text-xs text-slate-400 mt-0.5">
-                        Local US/Canada voice-enabled lines • <span className="text-emerald-400 font-semibold">$2.00 / month</span> billed from workspace wallet
+                        Local US/Canada voice-enabled lines • <span className="text-emerald-400 font-semibold">$5.00 / month</span> billed from workspace wallet
                       </p>
                     </div>
                     <div className="text-xs bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-lg text-slate-300">
@@ -709,7 +718,7 @@ export default function SettingsPage() {
                             </p>
                           </div>
                           <div className="flex items-center gap-3">
-                            <span className="text-xs font-semibold text-slate-300">$2.00/mo</span>
+                            <span className="text-xs font-semibold text-slate-300">$5.00/mo</span>
                             <button
                               type="button"
                               onClick={() => handleBuyNumber(num)}
