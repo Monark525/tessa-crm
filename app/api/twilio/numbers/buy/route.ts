@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import twilio from 'twilio';
 
-const MONTHLY_LINE_PRICE = 2.00; // Monthly workspace line charge in USD
+const MONTHLY_LINE_PRICE = 5.00; // Monthly workspace line charge in USD
 
 export async function POST(req: Request) {
   try {
@@ -41,7 +41,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Only workspace Admins can purchase phone lines.' }, { status: 403 });
     }
 
-    // 2. Fetch company workspace credentials & wallet balance
+    // 2. Fetch company workspace credentials & wallet balance (all tiers allow unlimited phone lines)
     const { data: company, error: companyError } = await supabaseAdmin
       .from('companies')
       .select('id, wallet_balance, twilio_subaccount_sid, twilio_subaccount_token, twilio_twiml_app_sid')
@@ -84,7 +84,7 @@ export async function POST(req: Request) {
         : { voiceUrl: `${origin}/api/twilio/voice`, voiceMethod: 'POST' }),
     });
 
-    // 4. Deduct monthly line cost from workspace wallet
+    // 4. Deduct $5.00 monthly line cost from workspace wallet
     const newBalance = Number((currentBalance - MONTHLY_LINE_PRICE).toFixed(2));
     const { error: walletError } = await supabaseAdmin
       .from('companies')
@@ -112,7 +112,6 @@ export async function POST(req: Request) {
       .select()
       .single();
 
-    // Fallback insert if optional columns (friendly_name / status) differ in your table
     let savedRecord = insertedRow;
     if (insertError) {
       const { data: fallbackRow, error: fallbackError } = await supabaseAdmin

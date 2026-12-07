@@ -90,8 +90,22 @@ export async function POST(req: Request) {
       ? `+${cleanDigits}`
       : `+1${cleanDigits}`;
 
+    // Build status callback URL dynamically from current host
+    const hostOrigin =
+      new URL(req.url).origin ||
+      process.env.NEXT_PUBLIC_SITE_URL ||
+      'https://tessa-crm-one.vercel.app';
+    const statusCallbackUrl = `${hostOrigin.replace(/\/$/, '')}/api/twilio/status`;
+
     const dial = twiml.dial({ callerId });
-    dial.number(formattedTo);
+    dial.number(
+      {
+        statusCallback: statusCallbackUrl,
+        statusCallbackEvent: ['completed'],
+        statusCallbackMethod: 'POST',
+      },
+      formattedTo
+    );
 
     return new NextResponse(twiml.toString(), {
       headers: { 'Content-Type': 'text/xml' },

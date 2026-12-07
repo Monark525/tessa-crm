@@ -1,6 +1,7 @@
 'use client';
 
 import WalletModal from './WalletModal';
+import TeamChatDrawer from './TeamChatDrawer';
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '../../lib/supabase';
@@ -8,7 +9,7 @@ import {
   LogOut, ShieldCheck, Search, Database, FileSpreadsheet, Building2,
   CircleDollarSign, X, Phone, PhoneCall, Mail, User, MapPin, MessageSquare,
   Send, Clock, Tag, Users, Menu, LayoutDashboard, PhoneCall as PhoneIcon,
-  Mail as MailIcon, Settings, Wallet, ChevronLeft, ChevronRight, Trash2
+  Mail as MailIcon, Settings, Wallet, ChevronLeft, ChevronRight, Trash2, PenTool
 } from 'lucide-react';
 import { Device } from '@twilio/voice-sdk';
 
@@ -48,6 +49,10 @@ export default function Dashboard() {
   const [companyId, setCompanyId] = useState('');
   const [isSignOutModalOpen, setIsSignOutModalOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+
+  // Team Chat Drawer
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
 
   // Selection & Delete
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -449,61 +454,61 @@ www.tessaholdingsgroup.com`);
   };
 
   const startCall = async () => {
-  try {
-    setCallStatus('Connecting');
-    const cleanDigits = callPhone.replace(/\D/g, '');
-    const formattedNumber = cleanDigits.startsWith('1')
-      ? `+${cleanDigits}`
-      : `+1${cleanDigits}`;
+    try {
+      setCallStatus('Connecting');
+      const cleanDigits = callPhone.replace(/\D/g, '');
+      const formattedNumber = cleanDigits.startsWith('1')
+        ? `+${cleanDigits}`
+        : `+1${cleanDigits}`;
 
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session?.access_token) {
-      throw new Error('Please sign in again.');
-    }
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) {
+        throw new Error('Please sign in again.');
+      }
 
-    const response = await fetch('/api/twilio/token', {
-      headers: {
-        Authorization: `Bearer ${session.access_token}`,
-      },
-    });
+      const response = await fetch('/api/twilio/token', {
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
 
-    const data = await response.json();
-    if (!response.ok || data.error) {
-      throw new Error(data.error || 'Unable to initialize calling.');
-    }
+      const data = await response.json();
+      if (!response.ok || data.error) {
+        throw new Error(data.error || 'Unable to initialize calling.');
+      }
 
-    const device = new Device(data.token, {
-      logLevel: 1,
-    });
+      const device = new Device(data.token, {
+        logLevel: 1,
+      });
 
-    await device.register();
+      await device.register();
 
-    const call = await device.connect({
-      params: { To: formattedNumber },
-    });
+      const call = await device.connect({
+        params: { To: formattedNumber },
+      });
 
-    call.on('accept', () => setCallStatus('In Call'));
-    call.on('disconnect', () => {
-      setCallStatus('Ended');
-      setActiveCall(null);
-    });
-    call.on('error', (error: any) => {
-      console.error('Voice connection error:', error);
+      call.on('accept', () => setCallStatus('In Call'));
+      call.on('disconnect', () => {
+        setCallStatus('Ended');
+        setActiveCall(null);
+      });
+      call.on('error', (error: any) => {
+        console.error('Voice connection error:', error);
+        setCallStatus('Idle');
+        const cleanMsg = (error?.message || 'Connection interrupted')
+          .replace(/twilio/gi, 'Tessa Voice');
+        alert(`Call failed: ${cleanMsg}`);
+      });
+
+      setActiveCall(call);
+    } catch (error: any) {
+      console.error('Voice setup error:', error);
       setCallStatus('Idle');
-      const cleanMsg = (error?.message || 'Connection interrupted')
+      const cleanMsg = (error?.message || 'Unable to start call')
         .replace(/twilio/gi, 'Tessa Voice');
-      alert(`Call failed: ${cleanMsg}`);
-    });
-
-    setActiveCall(call);
-  } catch (error: any) {
-    console.error('Voice setup error:', error);
-    setCallStatus('Idle');
-    const cleanMsg = (error?.message || 'Unable to start call')
-      .replace(/twilio/gi, 'Tessa Voice');
-    alert(`Could not start call: ${cleanMsg}`);
-  }
-};
+      alert(`Could not start call: ${cleanMsg}`);
+    }
+  };
 
   const endCall = () => {
     if (activeCall) {
@@ -689,6 +694,22 @@ www.tessaholdingsgroup.com`);
           <SidebarItem icon={<PhoneIcon className="w-5 h-5" />} label="Call Logs" open={sidebarOpen} onClick={() => router.push('/dashboard/call-logs')} />
           <SidebarItem icon={<MailIcon className="w-5 h-5" />} label="Email Logs" open={sidebarOpen} onClick={() => router.push('/dashboard/email-logs')} />
           <SidebarItem icon={<CircleDollarSign className="w-5 h-5" />} label="Deals / Closed Won" open={sidebarOpen} onClick={() => router.push('/dashboard/deals')} />
+          <SidebarItem
+            icon={<PenTool className="w-5 h-5" />}
+            label="Agreements / E-Sign"
+            open={sidebarOpen}
+            onClick={() => router.push('/dashboard/agreements')}
+          />
+          <SidebarItem
+            icon={<MessageSquare className="w-5 h-5" />}
+            label="Team Lounge"
+            badge={unreadChatCount}
+            open={sidebarOpen}
+            onClick={() => {
+              setIsChatOpen(true);
+              setUnreadChatCount(0);
+            }}
+          />
           {isAdmin && (
             <>
               <SidebarItem icon={<Wallet className="w-5 h-5" />} label="Wallet" open={sidebarOpen} onClick={() => setIsWalletOpen(true)} />
@@ -931,6 +952,20 @@ www.tessaholdingsgroup.com`);
                 </p>
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    const fullName = `${selectedClaim.o1_fname || ''} ${selectedClaim.o1_lname || ''}`.trim();
+                    const firstEmail = (selectedClaim.o1_emails || '').split(',')[0]?.trim() || '';
+                    const params = new URLSearchParams();
+                    if (selectedClaim.id) params.set('claimId', selectedClaim.id);
+                    if (fullName) params.set('recipientName', fullName);
+                    if (firstEmail) params.set('recipientEmail', firstEmail);
+                    router.push(`/dashboard/agreements?${params.toString()}`);
+                  }}
+                  className="text-indigo-300 hover:text-white bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/30 px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                >
+                  <PenTool className="w-4 h-4" /> Send Agreement
+                </button>
                 <button
                   onClick={() => openDeleteConfirm([selectedClaim.id])}
                   className="text-rose-400 hover:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 p-2 rounded-xl transition-colors"
@@ -1530,6 +1565,20 @@ www.tessaholdingsgroup.com`);
         onBalanceUpdate={(newBalance) => setWalletBalance(newBalance)}
       />
 
+      {companyId && profile?.id && (
+        <TeamChatDrawer
+          isOpen={isChatOpen}
+          onClose={() => setIsChatOpen(false)}
+          companyId={companyId}
+          currentUserId={profile.id}
+          currentUserName={profile.full_name || 'Team Member'}
+          currentUserRole={profile.role || 'agent'}
+          onUnreadChange={(inc) =>
+            setUnreadChatCount((prev) => (inc === 0 ? 0 : prev + inc))
+          }
+        />
+      )}
+
       {isSignOutModalOpen && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-sm p-6">
@@ -1557,7 +1606,7 @@ www.tessaholdingsgroup.com`);
 }
 
 function SidebarItem({
-  icon, label, active = false, open, onClick, danger = false
+  icon, label, active = false, open, onClick, danger = false, badge = 0
 }: {
   icon: React.ReactNode;
   label: string;
@@ -1565,12 +1614,13 @@ function SidebarItem({
   open: boolean;
   onClick: () => void;
   danger?: boolean;
+  badge?: number;
 }) {
   return (
     <button
       onClick={onClick}
       title={!open ? label : undefined}
-      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
         active
           ? 'bg-indigo-600/20 text-indigo-300 border border-indigo-500/30'
           : danger
@@ -1578,8 +1628,20 @@ function SidebarItem({
           : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
       }`}
     >
-      <span className="shrink-0">{icon}</span>
-      {open && <span className="truncate">{label}</span>}
+      <span className="flex items-center gap-3 min-w-0">
+        <span className="shrink-0 relative">
+          {icon}
+          {!open && badge > 0 && (
+            <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-amber-400" />
+          )}
+        </span>
+        {open && <span className="truncate">{label}</span>}
+      </span>
+      {open && badge > 0 && (
+        <span className="bg-amber-500 text-slate-950 text-[10px] font-bold px-1.5 py-0.5 rounded-full">
+          {badge}
+        </span>
+      )}
     </button>
   );
 }

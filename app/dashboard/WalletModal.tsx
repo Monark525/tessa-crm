@@ -229,13 +229,13 @@ export default function WalletModal({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to purchase number.');
 
-      const newBalance = Number(data.newBalance ?? Number(currentBalance) - 2);
+      const newBalance = Number(data.newBalance ?? Number(currentBalance) - 5);
 
       await supabase.from('wallet_transactions').insert({
         company_id: companyId,
         type: 'debit',
         category: 'phone_purchase',
-        amount: 2.0,
+        amount: 5.0,
         balance_after: newBalance,
         description: `Purchased phone number ${num.phoneNumber}`,
         reference_id: num.phoneNumber,
@@ -484,7 +484,7 @@ export default function WalletModal({
                 <p className="font-medium text-slate-300 mb-1">How the wallet works</p>
                 <ul className="list-disc list-inside space-y-1">
                   <li>Funds are used to buy dedicated business phone lines and place calls</li>
-                  <li>Each phone number costs $2.00/month</li>
+                  <li>Each phone number costs $5.00/month</li>
                   <li>Call minutes are automatically deducted from this balance</li>
                 </ul>
               </div>
@@ -497,7 +497,7 @@ export default function WalletModal({
               <div>
                 <h3 className="text-sm font-semibold text-slate-300 mb-3 flex items-center gap-2">
                   <Search className="w-4 h-4" />
-                  Search & Buy Number ($2.00/mo)
+                  Search & Buy Number ($5.00/mo)
                 </h3>
                 <form onSubmit={handleSearch} className="flex gap-2">
                   <input
@@ -536,7 +536,7 @@ export default function WalletModal({
                         disabled={buyingNumber === num.phoneNumber}
                         className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 text-xs font-semibold rounded-lg text-white transition"
                       >
-                        {buyingNumber === num.phoneNumber ? 'Buying...' : 'Buy $2'}
+                        {buyingNumber === num.phoneNumber ? 'Buying...' : 'Buy $5'}
                       </button>
                     </div>
                   ))}
