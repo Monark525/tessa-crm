@@ -25,6 +25,35 @@ const STATUS_OPTIONS = [
 
 const FILTER_TABS = ['All', 'New Lead', 'Contacted', 'In Negotiation', 'Under Contract', 'Closed Won', 'Closed Lost'];
 
+/**
+ * Deterministic sorter:
+ * - Admin/Manager: newest imported batches stay strictly at the top (created_at DESC, nulls last, _import_order ASC)
+ * - Agent: newly assigned leads stay strictly at the top (_assigned_at DESC, falling back to created_at DESC)
+ */
+function sortClaimsForRole(list: any[], isAgentView: boolean): any[] {
+  return [...list].sort((a, b) => {
+    const aCreated = a.created_at ? new Date(a.created_at).getTime() : 0;
+    const bCreated = b.created_at ? new Date(b.created_at).getTime() : 0;
+
+    if (isAgentView) {
+      const aAssignedRaw = a.custom_fields?._assigned_at;
+      const bAssignedRaw = b.custom_fields?._assigned_at;
+      const aAssigned = aAssignedRaw ? new Date(aAssignedRaw).getTime() : aCreated;
+      const bAssigned = bAssignedRaw ? new Date(bAssignedRaw).getTime() : bCreated;
+
+      if (bAssigned !== aAssigned) return bAssigned - aAssigned;
+    }
+
+    if (bCreated !== aCreated) return bCreated - aCreated;
+
+    const aOrder = typeof a.custom_fields?._import_order === 'number' ? a.custom_fields._import_order : Number.MAX_SAFE_INTEGER;
+    const bOrder = typeof b.custom_fields?._import_order === 'number' ? b.custom_fields._import_order : Number.MAX_SAFE_INTEGER;
+    if (aOrder !== bOrder) return aOrder - bOrder;
+
+    return String(b.id || '').localeCompare(String(a.id || ''));
+  });
+}
+
 export default function Dashboard() {
   const router = useRouter();
 
@@ -131,21 +160,26 @@ export default function Dashboard() {
           setCompanyName(profileData.companies.company_name || 'Unknown Company');
         }
 
+        const isAgentUser = profileData.role === 'agent';
+
         let claimsQuery = supabase
           .from('claims')
           .select('*')
           .eq('company_id', profileData.company_id)
-          .order('created_at', { ascending: false });
+          .order('created_at', { ascending: false, nullsFirst: false })
+          .order('id', { ascending: false });
 
-        if (profileData.role === 'agent') {
+        if (isAgentUser) {
           claimsQuery = claimsQuery.eq('assigned_to', session.user.id);
         }
 
         const { data: claimsData, error: claimsError } = await claimsQuery;
         if (claimsError) throw claimsError;
-        if (claimsData) setClaims(claimsData);
+        if (claimsData) {
+          setClaims(sortClaimsForRole(claimsData, isAgentUser));
+        }
 
-        if (profileData.role !== 'agent') {
+        if (!isAgentUser) {
           const { data: teamData } = await supabase
             .from('profiles')
             .select('id, full_name, role')
@@ -198,17 +232,41 @@ export default function Dashboard() {
 
     try {
       const value = assignAgentId === 'unassigned' ? null : assignAgentId;
+      const baseAssignTime = Date.now();
 
-      const { error } = await supabase
-        .from('claims')
-        .update({ assigned_to: value })
-        .in('id', selectedIds);
+      // Update each selected claim with assigned_to + _assigned_at timestamp in custom_fields
+      await Promise.all(
+        selectedIds.map(async (id, idx) => {
+          const existing = claims.find((c) => c.id === id);
+          const nextCustomFields = { ...(existing?.custom_fields || {}) };
+          if (value) {
+            nextCustomFields._assigned_at = new Date(baseAssignTime - idx * 10).toISOString();
+          } else {
+            delete nextCustomFields._assigned_at;
+          }
 
-      if (error) throw error;
+          const { error } = await supabase
+            .from('claims')
+            .update({ assigned_to: value, custom_fields: nextCustomFields })
+            .eq('id', id);
 
-      setClaims(prev =>
-        prev.map(c =>
-          selectedIds.includes(c.id) ? { ...c, assigned_to: value } : c
+          if (error) throw error;
+        })
+      );
+
+      setClaims((prev) =>
+        sortClaimsForRole(
+          prev.map((c, idx) => {
+            if (!selectedIds.includes(c.id)) return c;
+            const nextCustomFields = { ...(c.custom_fields || {}) };
+            if (value) {
+              nextCustomFields._assigned_at = new Date(baseAssignTime - idx * 10).toISOString();
+            } else {
+              delete nextCustomFields._assigned_at;
+            }
+            return { ...c, assigned_to: value, custom_fields: nextCustomFields };
+          }),
+          profile?.role === 'agent'
         )
       );
 
@@ -263,11 +321,32 @@ export default function Dashboard() {
     if (!selectedClaim?.id) return;
     setIsAssigning(true);
     const assignedValue = agentId === 'unassigned' ? null : agentId;
+    const nextCustomFields = { ...(selectedClaim.custom_fields || {}) };
+    if (assignedValue) {
+      nextCustomFields._assigned_at = new Date().toISOString();
+    } else {
+      delete nextCustomFields._assigned_at;
+    }
+
     try {
-      const { error } = await supabase.from('claims').update({ assigned_to: assignedValue }).eq('id', selectedClaim.id);
+      const { error } = await supabase
+        .from('claims')
+        .update({ assigned_to: assignedValue, custom_fields: nextCustomFields })
+        .eq('id', selectedClaim.id);
       if (error) throw error;
-      setSelectedClaim({ ...selectedClaim, assigned_to: assignedValue });
-      setClaims(claims.map(c => c.id === selectedClaim.id ? { ...c, assigned_to: assignedValue } : c));
+
+      const updatedClaim = {
+        ...selectedClaim,
+        assigned_to: assignedValue,
+        custom_fields: nextCustomFields,
+      };
+      setSelectedClaim(updatedClaim);
+      setClaims((prev) =>
+        sortClaimsForRole(
+          prev.map((c) => (c.id === selectedClaim.id ? updatedClaim : c)),
+          profile?.role === 'agent'
+        )
+      );
     } catch (err: any) {
       console.error('Failed to assign lead:', err.message);
     } finally {
@@ -353,7 +432,7 @@ OK got it!
 
 ────────────────────────
 VOICEMAIL SCRIPT:
-Hi, I'm calling about your former property at ${propertyAddress}${county ? ` in ${county}` : ''} to notify you about the payout cheque that belongs to you from the sale of this property. If this is ${contactName || ownerName}, the previous owner of this property, or you are somehow related to them, please give me a callback at (601) 685-4303 or text me at (704) 444-0874 for more details. Please pass this message on to them to contact me. My name is David calling from Tessa Holdings Group. Thank you.`;
+Hi, I'm calling about your former property at ${propertyAddress}${county ? ` in ${county}` : ''} to notify you about the payout check that belongs to you from the sale of this property. If this is ${contactName || ownerName}, the previous owner of this property, or you are somehow related to them, please give me a callback at (601) 603-2349 or (601) 685-4303 or text me at (704) 444-0874 for more details. Please pass this message on to them to contact me. My name is David calling from Tessa Holdings Group. Thank you.`;
 
     setCallScript(dynamicScript);
     setIsCallModalOpen(true);
@@ -389,11 +468,12 @@ When a property is sold through auction or foreclosures, surplus funds are often
 
 We specialize in helping individuals legally recover these funds. We handle 100% of the research, paperwork, and all legal compliance fees with *zero risk or upfront cost to you*. We only get paid a percentage if and when we successfully recover your funds. If we don't recover anything, you owe us absolutely nothing.
 
-Please contact us to discuss the details of the audit with you. You can reply directly to this email or give us a call back at (601) 685-4303 or text us at (704) 444-0874.
+Please contact us to discuss the details of the audit with you. You can reply directly to this email or give us a call back at (601) 603-2349 or (601) 685-4303 or text us at (704) 444-0874.
 
 Warm regards,
 
 Tessa Holdings Group LLC
+(601) 603-2349
 (601) 685-4303
 (704) 444-0874
 TessaHoldingsGroup@outlook.com
@@ -406,9 +486,10 @@ I am a payment distribution agent for TESSA HOLDINGS GROUP, LLC. Your name came 
 
 Our company is trying to contact them regarding a payout check that belongs to them from a property they owned in ${county}. The county has sent notices to them at the address(es) they have on file, yet they have been returned.
 
-If you have a way to reach them, please forward this email to them or have them give us a call at (601) 685-4303 or text us at (704) 444-0874. If you have any questions, please contact us or visit our website at www.tessaholdingsgroup.com.
+If you have a way to reach them, please forward this email to them or have them give us a call at (601) 603-2349 or (601) 685-4303 or text us at (704) 444-0874. If you have any questions, please contact us or visit our website at www.tessaholdingsgroup.com.
 
 Tessa Holdings Group LLC
+(601) 603-2349
 (601) 685-4303
 (704) 444-0874
 TessaHoldingsGroup@outlook.com
@@ -1261,7 +1342,6 @@ www.tessaholdingsgroup.com`);
                           return;
                         }
 
-                        // Bare header like "Relative 1" containing a name
                         if (remainder === '' && !valStr.includes('@') && /[a-zA-Z]/.test(valStr)) {
                           if (!entry.fullName && !entry.fname) {
                             entry.fullName = valStr;
@@ -1313,7 +1393,6 @@ www.tessaholdingsgroup.com`);
                                 )}
                               </p>
 
-                              {/* Phones */}
                               {sortedPhones.length > 0 ? (
                                 <div className="flex flex-col gap-2 mb-3">
                                   {sortedPhones.map((phone, idx) => (
@@ -1337,7 +1416,6 @@ www.tessaholdingsgroup.com`);
                                 <p className="text-sm text-slate-500 italic mb-2">No phones</p>
                               )}
 
-                              {/* Emails */}
                               {sortedEmails.length > 0 ? (
                                 <div className="flex flex-col gap-2">
                                   {sortedEmails.map((email, idx) => (

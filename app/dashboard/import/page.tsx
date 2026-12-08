@@ -81,9 +81,6 @@ function normalizeHeader(header: string): string {
     .toLowerCase();
 }
 
-/**
- * Intelligently classifies any CSV header belonging to a Relative (1..N) or Associate (1..N)
- */
 function classifyContactHeader(header: string): DetectedContactColumn | null {
   const norm = normalizeHeader(header);
 
@@ -205,9 +202,6 @@ function classifyContactHeader(header: string): DetectedContactColumn | null {
   };
 }
 
-/**
- * Smart pre-mapper for standard Core Fields (Deal Type, County, Property, Owner 1/2)
- */
 function autoDetectCoreMappings(headers: string[]): Record<string, string[]> {
   const map: Record<string, string[]> = {};
   const add = (key: string, header: string) => {
@@ -220,7 +214,6 @@ function autoDetectCoreMappings(headers: string[]): Record<string, string[]> {
 
     const norm = normalizeHeader(header);
 
-    // General & Auction
     if (/^(?:deal\s*type|surplus\s*type)$/i.test(norm)) return add('deal_type', header);
     if (/^(?:county|county\s*name)$/i.test(norm)) return add('county', header);
     if (/^(?:case\s*(?:number|no|num|id)?|docket(?:\s*number)?)$/i.test(norm)) return add('case_number', header);
@@ -230,13 +223,11 @@ function autoDetectCoreMappings(headers: string[]): Record<string, string[]> {
     if (/^(?:excess\s*funds|surplus(?:\s*(?:funds|amount|balance))?|overage(?:\s*amount)?)$/i.test(norm)) return add('excess_funds', header);
     if (/^(?:auction\s*date|sale\s*date|foreclosure\s*date|tax\s*deed\s*date)$/i.test(norm)) return add('auction_date', header);
 
-    // Property
     if (/^(?:prop(?:erty)?\s*address|situs\s*address|property\s*street|address)$/i.test(norm)) return add('prop_address', header);
     if (/^(?:prop(?:erty)?\s*city|situs\s*city|city)$/i.test(norm)) return add('prop_city', header);
     if (/^(?:prop(?:erty)?\s*state|situs\s*state|state)$/i.test(norm)) return add('prop_state', header);
     if (/^(?:prop(?:erty)?\s*zip(?:\s*code)?|situs\s*zip|zip(?:\s*code)?)$/i.test(norm)) return add('prop_zip', header);
 
-    // Owner 1
     if (/^(?:owner\s*1\s*|o1\s*|owner\s*)?(?:first\s*name|fname)$/i.test(norm)) return add('o1_fname', header);
     if (/^(?:owner\s*1\s*|o1\s*|owner\s*)?(?:middle\s*name|mname)$/i.test(norm)) return add('o1_mname', header);
     if (/^(?:owner\s*1\s*|o1\s*|owner\s*)?(?:last\s*name|lname)$/i.test(norm)) return add('o1_lname', header);
@@ -257,7 +248,6 @@ function autoDetectCoreMappings(headers: string[]): Record<string, string[]> {
       return add('o1_emails', header);
     }
 
-    // Owner 2
     if (/^(?:owner\s*2\s*|o2\s*)(?:first\s*name|fname)$/i.test(norm)) return add('o2_fname', header);
     if (/^(?:owner\s*2\s*|o2\s*)(?:last\s*name|lname)$/i.test(norm)) return add('o2_lname', header);
     if (/^(?:owner\s*2\s*|o2\s*)mail(?:ing)?\s*address$/i.test(norm)) return add('o2_mail_address', header);
@@ -361,13 +351,11 @@ const MultiSelectDropdown = ({
 export default function CSVImporter() {
   const router = useRouter();
 
-  // Auth & Profile State
   const [profile, setProfile] = useState<any>(null);
   const [companyName, setCompanyName] = useState<string>('');
   const [authLoading, setAuthLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Importer State
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [file, setFile] = useState<File | null>(null);
   const [csvHeaders, setCsvHeaders] = useState<string[]>([]);
@@ -385,7 +373,6 @@ export default function CSVImporter() {
 
   const combinedFields = [...CORE_FIELDS, ...customFields];
 
-  // Auto-classified Relative (1..N) and Associate (1..N) columns
   const detectedContactColumns = useMemo(() => {
     const manuallyMapped = new Set(Object.values(fieldMapping).flat());
     const list: DetectedContactColumn[] = [];
@@ -422,7 +409,6 @@ export default function CSVImporter() {
     };
   }, [detectedContactColumns]);
 
-  // Auth Hook
   useEffect(() => {
     const authenticateAndFetchProfile = async () => {
       try {
@@ -846,16 +832,23 @@ export default function CSVImporter() {
     setStep(3);
   };
 
-  // THE UPGRADED DATABASE INJECTION ENGINE
+  // THE UPGRADED DATABASE INJECTION ENGINE (Monotonic Timestamps Keep New Batches Ordered at Top)
   const handleFinalImport = async () => {
     setIsUploading(true);
     setErrorMsg('');
 
     try {
-      const finalPayload = previewData.map((row) => {
+      const batchBaseTime = Date.now();
+
+      const finalPayload = previewData.map((row, idx) => {
+        const staggeredTimestamp = new Date(batchBaseTime - idx * 10).toISOString();
+
         const formattedRow: any = {
           company_id: profile.company_id,
-          custom_fields: {},
+          created_at: staggeredTimestamp,
+          custom_fields: {
+            _import_order: idx,
+          },
         };
 
         Object.entries(row).forEach(([key, value]) => {
@@ -916,7 +909,6 @@ export default function CSVImporter() {
 
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center overflow-y-auto relative">
-      {/* Dynamic Header */}
       <header className="w-full bg-slate-900 border-b border-slate-800 px-6 py-4 flex items-center justify-between mb-8">
         <div className="flex items-center gap-3">
           <div className="bg-indigo-900/50 p-2 rounded-lg border border-indigo-500/30">
@@ -935,7 +927,6 @@ export default function CSVImporter() {
         </button>
       </header>
 
-      {/* Warning Modal */}
       {showWarningModal && (
         <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-amber-500/50 rounded-2xl max-w-lg w-full p-6 shadow-2xl shadow-amber-900/20">
@@ -975,7 +966,6 @@ export default function CSVImporter() {
         </div>
       )}
 
-      {/* Main Content Area */}
       <div className="max-w-6xl w-full px-8 text-center">
         <h1 className="text-3xl font-bold tracking-tight text-white mb-2">
           Data Import Engine
@@ -1085,7 +1075,6 @@ export default function CSVImporter() {
               </div>
             </div>
 
-            {/* INTELLIGENT RELATIVES & ASSOCIATES AUTO-PARSER BANNER */}
             <div className="mb-6 bg-emerald-950/20 border border-emerald-500/30 rounded-xl p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-start gap-3">
@@ -1163,7 +1152,6 @@ export default function CSVImporter() {
               )}
             </div>
 
-            {/* STREAMLINED CORE & CUSTOM FIELDS GRID */}
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 mb-8 max-h-[55vh] overflow-y-auto pr-2 custom-scrollbar">
               {combinedFields.map((field) => (
                 <div
