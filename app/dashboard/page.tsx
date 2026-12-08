@@ -160,7 +160,7 @@ export default function Dashboard() {
           setCompanyName(profileData.companies.company_name || 'Unknown Company');
         }
 
-        const isAgentUser = profileData.role === 'agent';
+        const isAgentUser = (profileData.role || '').trim().toLowerCase() === 'agent';
 
         let claimsQuery = supabase
           .from('claims')
@@ -266,7 +266,7 @@ export default function Dashboard() {
             }
             return { ...c, assigned_to: value, custom_fields: nextCustomFields };
           }),
-          profile?.role === 'agent'
+          (profile?.role || '').trim().toLowerCase() === 'agent'
         )
       );
 
@@ -344,7 +344,7 @@ export default function Dashboard() {
       setClaims((prev) =>
         sortClaimsForRole(
           prev.map((c) => (c.id === selectedClaim.id ? updatedClaim : c)),
-          profile?.role === 'agent'
+          (profile?.role || '').trim().toLowerCase() === 'agent'
         )
       );
     } catch (err: any) {
@@ -658,14 +658,24 @@ www.tessaholdingsgroup.com`);
     return matchesSearch && matchesTab;
   });
 
-  const totalSurplus = claims.reduce((acc, curr) => acc + (Number(curr.excess_funds) || 0), 0);
-  const isAdmin = profile?.role !== 'agent';
+  // Strict Role Separation
+  const normalizedRole = (profile?.role || '').trim().toLowerCase();
+  const isStrictAdmin = normalizedRole === 'admin' || normalizedRole === 'owner';
+  const isManager = normalizedRole === 'manager';
+  const isAgent = normalizedRole === 'agent';
+  const canManageLeads = isStrictAdmin || isManager;
+
+  // Only Admin / Owner calculates & sees Total Identified Surplus
+  const totalSurplus = isStrictAdmin
+    ? claims.reduce((acc, curr) => acc + (Number(curr.excess_funds) || 0), 0)
+    : 0;
+
   const allSelected = filteredClaims.length > 0 && selectedIds.length === filteredClaims.length;
 
   const getAgentName = (agentId: string | null) => {
     if (!agentId) return 'Unassigned';
     const member = teamMembers.find((m) => m.id === agentId);
-    return member?.full_name || 'Unknown Agent';
+    return member?.full_name || (agentId === profile?.id ? profile?.full_name : 'Assigned');
   };
 
   const getStatusColor = (statusName: string) => {
@@ -821,7 +831,7 @@ www.tessaholdingsgroup.com`);
               setUnreadChatCount(0);
             }}
           />
-          {isAdmin && (
+          {isStrictAdmin && (
             <>
               <SidebarItem icon={<Wallet className="w-5 h-5" />} label="Wallet" open={sidebarOpen} onClick={() => setIsWalletOpen(true)} />
               <SidebarItem icon={<Settings className="w-5 h-5" />} label="Settings" open={sidebarOpen} onClick={() => router.push('/dashboard/settings')} />
@@ -872,7 +882,8 @@ www.tessaholdingsgroup.com`);
         </header>
 
         <main className="flex-1 p-6 overflow-auto">
-          {isAdmin && (
+          {/* ADMIN / OWNER: All 3 cards including Total Identified Surplus */}
+          {isStrictAdmin && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-8">
               <StatCard icon={<Database className="w-5 h-5" />} label="Total Database Records" value={claims.length} color="indigo" />
               <StatCard
@@ -885,14 +896,30 @@ www.tessaholdingsgroup.com`);
             </div>
           )}
 
+          {/* MANAGER: Total Database Records & Active Workspace only (No Total Identified Surplus) */}
+          {isManager && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-8">
+              <StatCard icon={<Database className="w-5 h-5" />} label="Total Database Records" value={claims.length} color="indigo" />
+              <StatCard icon={<Building2 className="w-5 h-5" />} label="Active Workspace" value={companyName} color="amber" />
+            </div>
+          )}
+
+          {/* AGENT: Assigned Leads Count & Active Workspace (Company Name) only */}
+          {isAgent && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-8">
+              <StatCard icon={<Database className="w-5 h-5" />} label="My Assigned Leads" value={claims.length} color="indigo" />
+              <StatCard icon={<Building2 className="w-5 h-5" />} label="Active Workspace" value={companyName} color="amber" />
+            </div>
+          )}
+
           <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-xl flex flex-col h-[calc(100vh-220px)] overflow-hidden">
             <div className="p-5 border-b border-slate-800 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
               <div className="flex items-center gap-4">
                 <h2 className="text-lg font-bold text-white">
-                  {isAdmin ? 'Active Claims Directory' : 'My Assigned Leads'}
+                  {canManageLeads ? 'Active Claims Directory' : 'My Assigned Leads'}
                 </h2>
 
-                {selectedIds.length > 0 && (
+                {canManageLeads && selectedIds.length > 0 && (
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() => setIsAssignModalOpen(true)}
@@ -914,7 +941,7 @@ www.tessaholdingsgroup.com`);
               </div>
 
               <div className="flex items-center gap-3 w-full sm:w-auto">
-                {isAdmin && (
+                {canManageLeads && (
                   <button
                     onClick={() => router.push('/dashboard/import')}
                     className="flex items-center gap-2 px-3 py-2 bg-indigo-600/15 hover:bg-indigo-600/25 text-indigo-400 border border-indigo-500/30 rounded-xl text-xs font-semibold transition"
@@ -956,14 +983,16 @@ www.tessaholdingsgroup.com`);
               <table className="w-full text-sm text-left">
                 <thead className="bg-slate-950 text-slate-400 sticky top-0 z-10">
                   <tr>
-                    <th className="px-4 py-3.5 w-10">
-                      <input
-                        type="checkbox"
-                        checked={allSelected}
-                        onChange={toggleSelectAll}
-                        className="rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
-                      />
-                    </th>
+                    {canManageLeads && (
+                      <th className="px-4 py-3.5 w-10">
+                        <input
+                          type="checkbox"
+                          checked={allSelected}
+                          onChange={toggleSelectAll}
+                          className="rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
+                        />
+                      </th>
+                    )}
                     <th className="px-4 py-3.5 font-medium">Status</th>
                     <th className="px-4 py-3 font-medium text-slate-400">Assigned To</th>
                     <th className="px-4 py-3.5 font-medium">Owner Name</th>
@@ -976,7 +1005,7 @@ www.tessaholdingsgroup.com`);
                 <tbody>
                   {filteredClaims.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="px-4 py-12 text-center text-slate-500">
+                      <td colSpan={canManageLeads ? 8 : 7} className="px-4 py-12 text-center text-slate-500">
                         No claims found.
                       </td>
                     </tr>
@@ -989,14 +1018,16 @@ www.tessaholdingsgroup.com`);
                           selectedIds.includes(claim.id) ? 'bg-indigo-950/20' : ''
                         }`}
                       >
-                        <td className="px-4 py-3.5" onClick={(e) => e.stopPropagation()}>
-                          <input
-                            type="checkbox"
-                            checked={selectedIds.includes(claim.id)}
-                            onChange={() => toggleSelectOne(claim.id)}
-                            className="rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
-                          />
-                        </td>
+                        {canManageLeads && (
+                          <td className="px-4 py-3.5" onClick={(e) => e.stopPropagation()}>
+                            <input
+                              type="checkbox"
+                              checked={selectedIds.includes(claim.id)}
+                              onChange={() => toggleSelectOne(claim.id)}
+                              className="rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
+                            />
+                          </td>
+                        )}
                         <td className="px-4 py-3.5">
                           <span className={`inline-flex px-2.5 py-1 rounded-md text-xs font-medium border ${getStatusColor(claim.lead_status || 'New Lead')}`}>
                             {claim.lead_status || 'New Lead'}
@@ -1099,13 +1130,15 @@ www.tessaholdingsgroup.com`);
                 >
                   <PenTool className="w-4 h-4" /> Send Agreement
                 </button>
-                <button
-                  onClick={() => openDeleteConfirm([selectedClaim.id])}
-                  title="Delete Claim"
-                  className="text-rose-400 hover:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 p-2 rounded-none transition-colors"
-                >
-                  <Trash2 className="w-5 h-5" />
-                </button>
+                {canManageLeads && (
+                  <button
+                    onClick={() => openDeleteConfirm([selectedClaim.id])}
+                    title="Delete Claim"
+                    className="text-rose-400 hover:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 p-2 rounded-none transition-colors"
+                  >
+                    <Trash2 className="w-5 h-5" />
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1128,7 +1161,7 @@ www.tessaholdingsgroup.com`);
                   </select>
                 </div>
 
-                {isAdmin && (
+                {canManageLeads && (
                   <div className="flex items-center justify-between gap-4">
                     <span className="text-xs font-semibold text-slate-400 flex items-center gap-1.5">
                       <Users className="w-4 h-4 text-emerald-400" /> Assign To
@@ -1712,7 +1745,7 @@ www.tessaholdingsgroup.com`);
                 <option value="">Select agent...</option>
                 <option value="unassigned">Unassigned</option>
                 {teamMembers
-                  .filter((m) => m.role === 'agent' || m.role === 'manager')
+                  .filter((m) => ['agent', 'manager'].includes((m.role || '').trim().toLowerCase()))
                   .map((member) => (
                     <option key={member.id} value={member.id}>
                       {member.full_name || 'Unnamed'} ({member.role})
@@ -1744,13 +1777,15 @@ www.tessaholdingsgroup.com`);
         </div>
       )}
 
-      <WalletModal
-        isOpen={isWalletOpen}
-        onClose={() => setIsWalletOpen(false)}
-        companyId={companyId}
-        currentBalance={walletBalance}
-        onBalanceUpdate={(newBalance) => setWalletBalance(newBalance)}
-      />
+      {isStrictAdmin && (
+        <WalletModal
+          isOpen={isWalletOpen}
+          onClose={() => setIsWalletOpen(false)}
+          companyId={companyId}
+          currentBalance={walletBalance}
+          onBalanceUpdate={(newBalance) => setWalletBalance(newBalance)}
+        />
+      )}
 
       {companyId && profile?.id && (
         <TeamChatDrawer
