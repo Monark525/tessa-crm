@@ -75,7 +75,7 @@ interface DetectedContactColumn {
 
 function normalizeHeader(header: string): string {
   return header
-    .replace(/[_#-]+/g, ' ')
+    .replace(/[^a-zA-Z0-9]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase();
@@ -92,14 +92,20 @@ function classifyContactHeader(header: string): DetectedContactColumn | null {
   let remainder = '';
 
   const relNumbered = norm.match(/^(?:custom\s+)?(?:relative|rel|r)\s*(\d+)(?:\s+(.*))?$/i);
-  const relUnnumbered = !relNumbered
+  const relOrdinal = !relNumbered
+    ? norm.match(/^(?:custom\s+)?(\d+)(?:st|nd|rd|th)\s+(?:relative|rel)(?:\s+(.*))?$/i)
+    : null;
+  const relUnnumbered = !relNumbered && !relOrdinal
     ? norm.match(/^(?:custom\s+)?(?:relative|rel)\s+([a-z].*)$/i)
     : null;
 
-  const assocNumbered = !relNumbered && !relUnnumbered
+  const assocNumbered = !relNumbered && !relOrdinal && !relUnnumbered
     ? norm.match(/^(?:custom\s+)?(?:associate|assoc|a)\s*(\d+)(?:\s+(.*))?$/i)
     : null;
-  const assocUnnumbered = !relNumbered && !relUnnumbered && !assocNumbered
+  const assocOrdinal = !relNumbered && !relOrdinal && !relUnnumbered && !assocNumbered
+    ? norm.match(/^(?:custom\s+)?(\d+)(?:st|nd|rd|th)\s+(?:associate|assoc)(?:\s+(.*))?$/i)
+    : null;
+  const assocUnnumbered = !relNumbered && !relOrdinal && !relUnnumbered && !assocNumbered && !assocOrdinal
     ? norm.match(/^(?:custom\s+)?(?:associate|assoc)\s+([a-z].*)$/i)
     : null;
 
@@ -107,6 +113,10 @@ function classifyContactHeader(header: string): DetectedContactColumn | null {
     role = 'relative';
     index = parseInt(relNumbered[1], 10);
     remainder = (relNumbered[2] || '').trim();
+  } else if (relOrdinal) {
+    role = 'relative';
+    index = parseInt(relOrdinal[1], 10);
+    remainder = (relOrdinal[2] || '').trim();
   } else if (relUnnumbered) {
     role = 'relative';
     index = 1;
@@ -115,6 +125,10 @@ function classifyContactHeader(header: string): DetectedContactColumn | null {
     role = 'associate';
     index = parseInt(assocNumbered[1], 10);
     remainder = (assocNumbered[2] || '').trim();
+  } else if (assocOrdinal) {
+    role = 'associate';
+    index = parseInt(assocOrdinal[1], 10);
+    remainder = (assocOrdinal[2] || '').trim();
   } else if (assocUnnumbered) {
     role = 'associate';
     index = 1;
@@ -202,7 +216,6 @@ function autoDetectCoreMappings(headers: string[]): Record<string, string[]> {
   };
 
   headers.forEach((header) => {
-    // Never steal a Relative or Associate column into Core Fields
     if (classifyContactHeader(header)) return;
 
     const norm = normalizeHeader(header);
@@ -554,7 +567,6 @@ export default function CSVImporter() {
   ) => {
     setShowWarningModal(false);
 
-    // Build active auto-parsed contact columns excluding anything manually mapped
     const manuallyMappedSet = new Set(Object.values(mappingsToUse).flat());
     const activeContactCols = csvHeaders
       .filter((h) => !manuallyMappedSet.has(h))
@@ -734,7 +746,6 @@ export default function CSVImporter() {
           return a.index - b.index;
         })
         .forEach((person) => {
-          // Resolve first/last name from fullname if needed
           let fname = person.fname;
           if (person.mname) {
             fname = [fname, person.mname].filter(Boolean).join(' ');
@@ -747,7 +758,6 @@ export default function CSVImporter() {
             lname = parts.slice(1).join(' ');
           }
 
-          // Deduplicate & order phones
           const uniquePhones: string[] = [];
           person.phones
             .sort((a, b) => a.order - b.order)
@@ -757,7 +767,6 @@ export default function CSVImporter() {
               }
             });
 
-          // Deduplicate & order emails
           const uniqueEmails: string[] = [];
           person.emails
             .sort((a, b) => a.order - b.order)
@@ -850,7 +859,7 @@ export default function CSVImporter() {
         };
 
         Object.entries(row).forEach(([key, value]) => {
-          if (key === '_auto_contacts_summary') return; // Preview-only helper
+          if (key === '_auto_contacts_summary') return;
           if (key.startsWith('custom_')) {
             formattedRow.custom_fields[key] = value;
           } else {

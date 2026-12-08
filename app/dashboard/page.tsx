@@ -75,7 +75,7 @@ export default function Dashboard() {
   const [callNote, setCallNote] = useState('');
   const timerRef = useRef<NodeJS.Timeout | null>(null);
 
-  // ===== ADD THESE NEW EMAIL STATES =====
+  // Email States
   const [isEmailModalOpen, setIsEmailModalOpen] = useState(false);
   const [emailTo, setEmailTo] = useState('');
   const [emailSubject, setEmailSubject] = useState('');
@@ -206,7 +206,6 @@ export default function Dashboard() {
 
       if (error) throw error;
 
-      // Update local state
       setClaims(prev =>
         prev.map(c =>
           selectedIds.includes(c.id) ? { ...c, assigned_to: value } : c
@@ -526,7 +525,6 @@ www.tessaholdingsgroup.com`);
     try {
       const { data: { session } } = await supabase.auth.getSession();
 
-      // Save Call Log
       if (callPhone && profile?.company_id) {
         await supabase.from('call_logs').insert({
           company_id: profile.company_id,
@@ -540,7 +538,6 @@ www.tessaholdingsgroup.com`);
         });
       }
 
-      // Save Note
       if (callNote.trim() && selectedClaim?.id) {
         await supabase.from('notes').insert({
           claim_id: selectedClaim.id,
@@ -554,7 +551,6 @@ www.tessaholdingsgroup.com`);
       console.error('Error saving call data:', err);
     }
 
-    // Reset modal
     setIsCallModalOpen(false);
     setCallStatus('Idle');
     setCallSeconds(0);
@@ -607,8 +603,8 @@ www.tessaholdingsgroup.com`);
     if (claim.custom_fields && typeof claim.custom_fields === 'object') {
       for (const [key, val] of Object.entries(claim.custom_fields)) {
         if (val === null || val === undefined) continue;
-        const normalized = key.replace(/[_-]+/g, ' ').trim().toLowerCase();
-        if (normalized === 'deal type' || normalized === 'surplus type') {
+        const normalized = key.replace(/[^a-zA-Z0-9]+/g, ' ').trim().toLowerCase();
+        if (normalized === 'deal type' || normalized === 'surplus type' || normalized === 'custom deal type') {
           const str = String(val).trim();
           if (str) return str;
         }
@@ -618,10 +614,10 @@ www.tessaholdingsgroup.com`);
   };
 
   const getDealTypeBadgeStyle = (dealType: string) => {
-    if (/tax/i.test(dealType)) {
+    if (/tax|^td$/i.test(dealType.trim())) {
       return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
     }
-    if (/foreclosure/i.test(dealType)) {
+    if (/foreclosure|^fc$/i.test(dealType.trim())) {
       return 'bg-sky-500/15 text-sky-300 border-sky-500/30';
     }
     return 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30';
@@ -1079,9 +1075,9 @@ www.tessaholdingsgroup.com`);
                     <Tag className="w-3.5 h-3.5 text-amber-400" /> Deal Type
                   </p>
                   <p className={`text-sm font-bold ${
-                    /tax/i.test(selectedDealType)
+                    /tax|^td$/i.test(selectedDealType.trim())
                       ? 'text-amber-300'
-                      : /foreclosure/i.test(selectedDealType)
+                      : /foreclosure|^fc$/i.test(selectedDealType.trim())
                       ? 'text-sky-300'
                       : 'text-slate-200'
                   }`}>
@@ -1135,14 +1131,9 @@ www.tessaholdingsgroup.com`);
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   {renderPersonBlock('o1', 'Owner', selectedClaim)}
                   {renderPersonBlock('o2', 'Owner 2', selectedClaim)}
-                  {renderPersonBlock('r1', 'Relative 1', selectedClaim)}
-                  {renderPersonBlock('r2', 'Relative 2', selectedClaim)}
-                  {renderPersonBlock('r3', 'Relative 3', selectedClaim)}
-                  {renderPersonBlock('r4', 'Relative 4', selectedClaim)}
-                  {renderPersonBlock('r5', 'Relative 5', selectedClaim)}
 
-                  {/* Relative 6+ and Associates */}
-                  {selectedClaim.custom_fields && typeof selectedClaim.custom_fields === 'object' && (() => {
+                  {/* Unified Dynamic Contact Renderer for ALL Relatives (1..N) & Associates (1..N) */}
+                  {(() => {
                     type ContactEntry = {
                       index: number;
                       fname: string;
@@ -1169,67 +1160,115 @@ www.tessaholdingsgroup.com`);
                       return map.get(index)!;
                     };
 
-                    Object.entries(selectedClaim.custom_fields).forEach(([rawKey, rawVal]) => {
-                      if (rawVal === null || rawVal === undefined) return;
-                      const valStr = String(rawVal).trim();
-                      if (!valStr) return;
+                    // 1. Seed Relatives 1-5 from native columns (r1_* .. r5_*)
+                    for (let i = 1; i <= 5; i++) {
+                      const fname = selectedClaim[`r${i}_fname`] ? String(selectedClaim[`r${i}_fname`]).trim() : '';
+                      const lname = selectedClaim[`r${i}_lname`] ? String(selectedClaim[`r${i}_lname`]).trim() : '';
+                      const phonesStr = selectedClaim[`r${i}_phones`] ? String(selectedClaim[`r${i}_phones`]).trim() : '';
+                      const emailsStr = selectedClaim[`r${i}_emails`] ? String(selectedClaim[`r${i}_emails`]).trim() : '';
 
-                      const normKey = rawKey.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
-
-                      const relMatch = normKey.match(/^(?:custom\s+)?(?:relative\s+|r)(\d+)\s*(.*)$/i);
-                      const assocMatch = !relMatch ? normKey.match(/^(?:custom\s+)?(?:associate\s+|a)(\d+)\s*(.*)$/i) : null;
-
-                      const match = relMatch || assocMatch;
-                      if (!match) return;
-
-                      const isRelative = Boolean(relMatch);
-                      const personIndex = parseInt(match[1], 10);
-
-                      if (isRelative && personIndex <= 5) return;
-
-                      const remainder = (match[2] || '').trim();
-                      const targetMap = isRelative ? relativesMap : associatesMap;
-                      const entry = getOrCreate(targetMap, personIndex);
-
-                      if (/^(first\s*name|fname)$/i.test(remainder)) {
-                        entry.fname = valStr;
-                        return;
+                      if (fname || lname || phonesStr || emailsStr) {
+                        const entry = getOrCreate(relativesMap, i);
+                        if (fname) entry.fname = fname;
+                        if (lname) entry.lname = lname;
+                        if (phonesStr) {
+                          phonesStr.split(',').forEach((p, idx) => {
+                            const trimmed = p.trim();
+                            if (trimmed) entry.phones.push({ order: idx, value: trimmed });
+                          });
+                        }
+                        if (emailsStr) {
+                          emailsStr.split(',').forEach((e, idx) => {
+                            const trimmed = e.trim();
+                            if (trimmed) entry.emails.push({ order: idx, value: trimmed });
+                          });
+                        }
                       }
-                      if (/^(last\s*name|lname)$/i.test(remainder)) {
-                        entry.lname = valStr;
-                        return;
-                      }
-                      if (/^(full\s*name|name)$/i.test(remainder)) {
-                        entry.fullName = valStr;
-                        return;
-                      }
+                    }
 
-                      if (/\b(phone|mobile|cell|tel)\b/i.test(remainder) && !/\b(type|status|carrier|line|score|dnc)\b/i.test(remainder)) {
-                        const orderMatch = remainder.match(/(\d+)/);
-                        const order = orderMatch ? parseInt(orderMatch[1], 10) : 999;
+                    // 2. Merge ALL Relatives (1..N) & Associates (1..N) from custom_fields
+                    if (selectedClaim.custom_fields && typeof selectedClaim.custom_fields === 'object') {
+                      Object.entries(selectedClaim.custom_fields).forEach(([rawKey, rawVal]) => {
+                        if (rawVal === null || rawVal === undefined) return;
+                        const valStr = String(rawVal).trim();
+                        if (!valStr) return;
 
-                        valStr.split(',').forEach((part) => {
-                          const trimmed = part.trim();
-                          const digits = trimmed.replace(/\D/g, '');
-                          if (digits.length >= 7 && digits.length <= 15 && !/[a-zA-Z]/.test(trimmed)) {
-                            entry.phones.push({ order, value: trimmed });
+                        const normKey = rawKey
+                          .replace(/[^a-zA-Z0-9]+/g, ' ')
+                          .replace(/\s+/g, ' ')
+                          .trim()
+                          .toLowerCase();
+
+                        const relMatch = normKey.match(/^(?:custom\s+)?(?:relative|rel|r)\s*(\d+)(?:\s+(.*))?$/i);
+                        const assocMatch = !relMatch
+                          ? normKey.match(/^(?:custom\s+)?(?:associate|assoc|a)\s*(\d+)(?:\s+(.*))?$/i)
+                          : null;
+
+                        const match = relMatch || assocMatch;
+                        if (!match) return;
+
+                        const isRelative = Boolean(relMatch);
+                        const personIndex = parseInt(match[1], 10);
+                        if (Number.isNaN(personIndex) || personIndex < 1) return;
+
+                        const remainder = (match[2] || '').trim();
+                        const targetMap = isRelative ? relativesMap : associatesMap;
+                        const entry = getOrCreate(targetMap, personIndex);
+
+                        if (/^(?:first\s*name|first|fname)$/i.test(remainder)) {
+                          if (!entry.fname) entry.fname = valStr;
+                          return;
+                        }
+                        if (/^(?:last\s*name|last|lname|surname)$/i.test(remainder)) {
+                          if (!entry.lname) entry.lname = valStr;
+                          return;
+                        }
+                        if (/^(?:full\s*name|name)$/i.test(remainder)) {
+                          if (!entry.fullName) entry.fullName = valStr;
+                          return;
+                        }
+
+                        if (
+                          /\b(?:phone|phones|mobile|mobiles|cell|cells|tel|telephone)\b/i.test(remainder) &&
+                          !/\b(?:type|status|carrier|line|score|dnc)\b/i.test(remainder)
+                        ) {
+                          const orderMatch = remainder.match(/(\d+)/);
+                          const order = orderMatch ? parseInt(orderMatch[1], 10) : 999;
+
+                          valStr.split(',').forEach((part) => {
+                            const trimmed = part.trim();
+                            const digits = trimmed.replace(/\D/g, '');
+                            if (digits.length >= 7 && digits.length <= 15 && !/[a-zA-Z]/.test(trimmed)) {
+                              entry.phones.push({ order, value: trimmed });
+                            }
+                          });
+                          return;
+                        }
+
+                        if (
+                          /\b(?:email|emails|e\s*mail)\b/i.test(remainder) &&
+                          !/\b(?:type|status|score)\b/i.test(remainder)
+                        ) {
+                          const orderMatch = remainder.match(/(\d+)/);
+                          const order = orderMatch ? parseInt(orderMatch[1], 10) : 999;
+
+                          valStr.split(',').forEach((part) => {
+                            const trimmed = part.trim();
+                            if (trimmed.includes('@') && /\S+@\S+\.\S+/.test(trimmed)) {
+                              entry.emails.push({ order, value: trimmed });
+                            }
+                          });
+                          return;
+                        }
+
+                        // Bare header like "Relative 1" containing a name
+                        if (remainder === '' && !valStr.includes('@') && /[a-zA-Z]/.test(valStr)) {
+                          if (!entry.fullName && !entry.fname) {
+                            entry.fullName = valStr;
                           }
-                        });
-                        return;
-                      }
-
-                      if (/\bemail\b/i.test(remainder)) {
-                        const orderMatch = remainder.match(/(\d+)/);
-                        const order = orderMatch ? parseInt(orderMatch[1], 10) : 999;
-
-                        valStr.split(',').forEach((part) => {
-                          const trimmed = part.trim();
-                          if (trimmed.includes('@') && /\S+@\S+\.\S+/.test(trimmed)) {
-                            entry.emails.push({ order, value: trimmed });
-                          }
-                        });
-                      }
-                    });
+                        }
+                      });
+                    }
 
                     const buildCards = (map: Map<number, ContactEntry>, roleLabel: string) => {
                       return Array.from(map.values())
@@ -1260,7 +1299,7 @@ www.tessaholdingsgroup.com`);
                           }
 
                           const displayName =
-                            person.fullName || [person.fname, person.lname].filter(Boolean).join(' ');
+                            [person.fname, person.lname].filter(Boolean).join(' ') || person.fullName;
 
                           return (
                             <div
@@ -1285,7 +1324,7 @@ www.tessaholdingsgroup.com`);
                                       <span className="text-sm font-medium text-slate-200">{phone}</span>
                                       <button
                                         onClick={() =>
-                                          openCallModal(phone, selectedClaim, displayName, roleLabel)
+                                          openCallModal(phone, selectedClaim, displayName, `${roleLabel} ${person.index}`)
                                         }
                                         className="bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
                                       >
