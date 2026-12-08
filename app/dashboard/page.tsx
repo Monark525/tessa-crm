@@ -9,7 +9,8 @@ import {
   LogOut, ShieldCheck, Search, Database, FileSpreadsheet, Building2,
   CircleDollarSign, X, Phone, PhoneCall, Mail, User, MapPin, MessageSquare,
   Send, Clock, Tag, Users, Menu, LayoutDashboard, PhoneCall as PhoneIcon,
-  Mail as MailIcon, Settings, Wallet, ChevronLeft, ChevronRight, Trash2, PenTool
+  Mail as MailIcon, Settings, Wallet, ChevronLeft, ChevronRight, Trash2, PenTool,
+  ArrowLeft
 } from 'lucide-react';
 import { Device } from '@twilio/voice-sdk';
 
@@ -595,6 +596,37 @@ www.tessaholdingsgroup.com`);
     return match ? match.color : 'bg-slate-800 text-slate-400 border-slate-700';
   };
 
+  const getDealType = (claim: any): string => {
+    if (!claim) return '';
+    if (claim.deal_type && String(claim.deal_type).trim()) {
+      return String(claim.deal_type).trim();
+    }
+    if (claim.surplus_type && String(claim.surplus_type).trim()) {
+      return String(claim.surplus_type).trim();
+    }
+    if (claim.custom_fields && typeof claim.custom_fields === 'object') {
+      for (const [key, val] of Object.entries(claim.custom_fields)) {
+        if (val === null || val === undefined) continue;
+        const normalized = key.replace(/[_-]+/g, ' ').trim().toLowerCase();
+        if (normalized === 'deal type' || normalized === 'surplus type') {
+          const str = String(val).trim();
+          if (str) return str;
+        }
+      }
+    }
+    return '';
+  };
+
+  const getDealTypeBadgeStyle = (dealType: string) => {
+    if (/tax/i.test(dealType)) {
+      return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+    }
+    if (/foreclosure/i.test(dealType)) {
+      return 'bg-sky-500/15 text-sky-300 border-sky-500/30';
+    }
+    return 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30';
+  };
+
   const renderPersonBlock = (prefix: string, label: string, claim: any) => {
     const fname = claim[`${prefix}_fname`];
     const lname = claim[`${prefix}_lname`];
@@ -670,6 +702,8 @@ www.tessaholdingsgroup.com`);
       </div>
     );
   }
+
+  const selectedDealType = getDealType(selectedClaim);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex">
@@ -938,20 +972,42 @@ www.tessaholdingsgroup.com`);
         </main>
       </div>
 
-      {/* CLAIM DETAIL MODAL */}
+      {/* CLAIM DETAIL WINDOW (Large Sharp Square Overlay — Top-Left Back Arrow Only) */}
       {selectedClaim && !isCallModalOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm">
-          <div className="w-full max-w-2xl bg-slate-900 border-l border-slate-800 h-full overflow-y-auto p-6 space-y-6">
-            <div className="flex items-start justify-between">
-              <div>
-                <h2 className="text-xl font-bold text-white">
-                  {selectedClaim.o1_fname || ''} {selectedClaim.o1_lname || ''}
-                </h2>
-                <p className="text-sm text-slate-400 mt-1">
-                  {selectedClaim.county} {selectedClaim.case_number ? `• Case #${selectedClaim.case_number}` : ''}
-                </p>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-2 sm:p-4">
+          <div className="w-full max-w-[96vw] xl:max-w-7xl h-[93vh] bg-slate-900 border-2 border-slate-700 rounded-none shadow-2xl flex flex-col overflow-hidden">
+            {/* Sticky Top Bar with Top-Left Back Arrow */}
+            <div className="px-5 py-4 border-b border-slate-800 bg-slate-950/90 flex flex-wrap items-center justify-between gap-4 shrink-0">
+              <div className="flex items-center gap-4">
+                <button
+                  onClick={() => setSelectedClaim(null)}
+                  title="Back to Dashboard"
+                  className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white px-3.5 py-2 rounded-none text-sm font-semibold transition-colors"
+                >
+                  <ArrowLeft className="w-5 h-5 text-indigo-400" />
+                  <span>Back</span>
+                </button>
+
+                <div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h2 className="text-xl font-bold text-white">
+                      {selectedClaim.o1_fname || ''} {selectedClaim.o1_lname || ''}
+                    </h2>
+                    {selectedDealType && (
+                      <span
+                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-none text-xs font-semibold border ${getDealTypeBadgeStyle(selectedDealType)}`}
+                      >
+                        {selectedDealType}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
+                    {selectedClaim.county} {selectedClaim.case_number ? `• Case #${selectedClaim.case_number}` : ''}
+                  </p>
+                </div>
               </div>
-              <div className="flex items-center gap-2">
+
+              <div className="flex items-center gap-2.5">
                 <button
                   onClick={() => {
                     const fullName = `${selectedClaim.o1_fname || ''} ${selectedClaim.o1_lname || ''}`.trim();
@@ -962,354 +1018,368 @@ www.tessaholdingsgroup.com`);
                     if (firstEmail) params.set('recipientEmail', firstEmail);
                     router.push(`/dashboard/agreements?${params.toString()}`);
                   }}
-                  className="text-indigo-300 hover:text-white bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/30 px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                  className="text-indigo-300 hover:text-white bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/40 px-3.5 py-2 rounded-none text-xs font-semibold flex items-center gap-1.5 transition-colors"
                 >
                   <PenTool className="w-4 h-4" /> Send Agreement
                 </button>
                 <button
                   onClick={() => openDeleteConfirm([selectedClaim.id])}
-                  className="text-rose-400 hover:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 p-2 rounded-xl transition-colors"
+                  title="Delete Claim"
+                  className="text-rose-400 hover:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 p-2 rounded-none transition-colors"
                 >
                   <Trash2 className="w-5 h-5" />
                 </button>
-                <button
-                  onClick={() => setSelectedClaim(null)}
-                  className="text-slate-400 hover:text-white bg-slate-800 p-2 rounded-xl transition-colors"
-                >
-                  <X className="w-5 h-5" />
-                </button>
               </div>
             </div>
 
-            <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="flex items-center justify-between gap-4">
-                <span className="text-xs font-semibold text-slate-400 flex items-center gap-1.5">
-                  <Tag className="w-4 h-4 text-indigo-400" /> Status
-                </span>
-                <select
-                  value={selectedClaim.lead_status || 'New Lead'}
-                  onChange={(e) => handleStatusChange(e.target.value)}
-                  disabled={isUpdatingStatus}
-                  className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm font-semibold text-slate-200 focus:outline-none focus:border-indigo-500"
-                >
-                  {STATUS_OPTIONS.map(opt => (
-                    <option key={opt.label} value={opt.label}>{opt.label}</option>
-                  ))}
-                </select>
-              </div>
-
-              {isAdmin && (
+            {/* Scrollable Body */}
+            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              <div className="bg-slate-950 p-4 rounded-none border border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="flex items-center justify-between gap-4">
                   <span className="text-xs font-semibold text-slate-400 flex items-center gap-1.5">
-                    <Users className="w-4 h-4 text-emerald-400" /> Assign To
+                    <Tag className="w-4 h-4 text-indigo-400" /> Status
                   </span>
                   <select
-                    value={selectedClaim.assigned_to || 'unassigned'}
-                    onChange={(e) => handleAssignLead(e.target.value)}
-                    disabled={isAssigning}
-                    className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm font-semibold text-slate-200 focus:outline-none focus:border-emerald-500"
+                    value={selectedClaim.lead_status || 'New Lead'}
+                    onChange={(e) => handleStatusChange(e.target.value)}
+                    disabled={isUpdatingStatus}
+                    className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm font-semibold text-slate-200 focus:outline-none focus:border-indigo-500"
                   >
-                    <option value="unassigned">— Unassigned —</option>
-                    {teamMembers.map(member => (
-                      <option key={member.id} value={member.id}>
-                        {member.full_name || 'Unnamed Agent'}
-                      </option>
+                    {STATUS_OPTIONS.map(opt => (
+                      <option key={opt.label} value={opt.label}>{opt.label}</option>
                     ))}
                   </select>
                 </div>
-              )}
-            </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="bg-slate-950 p-4 rounded-xl border border-slate-800">
-                <p className="text-xs text-slate-400 font-semibold mb-1 flex items-center gap-1.5">
-                  <MapPin className="w-3.5 h-3.5 text-indigo-400" /> Full Property Address
-                </p>
-                <p className="text-sm text-slate-200">
-                  {[
-                    selectedClaim.prop_address,
-                    selectedClaim.prop_city,
-                    selectedClaim.prop_state,
-                    selectedClaim.prop_zip,
-                  ].filter(Boolean).join(', ') || 'No address listed'}
-                </p>
-              </div>
-              <div className="bg-slate-950 p-4 rounded-xl border border-slate-800">
-                <p className="text-xs text-slate-400 font-semibold mb-1 flex items-center gap-1.5">
-                  <Clock className="w-3.5 h-3.5 text-amber-400" /> Auction Date
-                </p>
-                <p className="text-sm font-medium text-amber-400">
-                  {selectedClaim.auction_date
-                    ? new Date(selectedClaim.auction_date).toLocaleDateString('en-US', {
-                        year: 'numeric',
-                        month: 'short',
-                        day: 'numeric',
-                      })
-                    : 'Not Scheduled'}
-                </p>
-              </div>
-              <div className="bg-slate-950 p-4 rounded-xl border border-slate-800">
-                <p className="text-xs text-slate-400 font-semibold mb-1 flex items-center gap-1.5">
-                  <CircleDollarSign className="w-3.5 h-3.5 text-emerald-400" /> Excess Funds
-                </p>
-                <p className="text-sm font-bold text-emerald-400">
-                  {selectedClaim.excess_funds
-                    ? '$' + Number(selectedClaim.excess_funds).toLocaleString()
-                    : '$0.00'}
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-4">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <Phone className="w-4 h-4 text-indigo-400" /> Contact Information
-              </h3>
-
-              {renderPersonBlock('o1', 'Owner', selectedClaim)}
-              {renderPersonBlock('o2', 'Owner 2', selectedClaim)}
-              {renderPersonBlock('r1', 'Relative 1', selectedClaim)}
-              {renderPersonBlock('r2', 'Relative 2', selectedClaim)}
-              {renderPersonBlock('r3', 'Relative 3', selectedClaim)}
-              {renderPersonBlock('r4', 'Relative 4', selectedClaim)}
-              {renderPersonBlock('r5', 'Relative 5', selectedClaim)}
-
-              {/* Relative 6+ and Associates */}
-              {selectedClaim.custom_fields && typeof selectedClaim.custom_fields === 'object' && (() => {
-                type ContactEntry = {
-                  index: number;
-                  fname: string;
-                  lname: string;
-                  fullName: string;
-                  phones: { order: number; value: string }[];
-                  emails: { order: number; value: string }[];
-                };
-
-                const relativesMap = new Map<number, ContactEntry>();
-                const associatesMap = new Map<number, ContactEntry>();
-
-                const getOrCreate = (map: Map<number, ContactEntry>, index: number): ContactEntry => {
-                  if (!map.has(index)) {
-                    map.set(index, {
-                      index,
-                      fname: '',
-                      lname: '',
-                      fullName: '',
-                      phones: [],
-                      emails: [],
-                    });
-                  }
-                  return map.get(index)!;
-                };
-
-                Object.entries(selectedClaim.custom_fields).forEach(([rawKey, rawVal]) => {
-                  if (rawVal === null || rawVal === undefined) return;
-                  const valStr = String(rawVal).trim();
-                  if (!valStr) return;
-
-                  const normKey = rawKey.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
-
-                  const relMatch = normKey.match(/^(?:custom\s+)?(?:relative\s+|r)(\d+)\s*(.*)$/i);
-                  const assocMatch = !relMatch ? normKey.match(/^(?:custom\s+)?(?:associate\s+|a)(\d+)\s*(.*)$/i) : null;
-
-                  const match = relMatch || assocMatch;
-                  if (!match) return;
-
-                  const isRelative = Boolean(relMatch);
-                  const personIndex = parseInt(match[1], 10);
-
-                  if (isRelative && personIndex <= 5) return;
-
-                  const remainder = (match[2] || '').trim();
-                  const targetMap = isRelative ? relativesMap : associatesMap;
-                  const entry = getOrCreate(targetMap, personIndex);
-
-                  if (/^(first\s*name|fname)$/i.test(remainder)) {
-                    entry.fname = valStr;
-                    return;
-                  }
-                  if (/^(last\s*name|lname)$/i.test(remainder)) {
-                    entry.lname = valStr;
-                    return;
-                  }
-                  if (/^(full\s*name|name)$/i.test(remainder)) {
-                    entry.fullName = valStr;
-                    return;
-                  }
-
-                  if (/\b(phone|mobile|cell|tel)\b/i.test(remainder) && !/\b(type|status|carrier|line|score|dnc)\b/i.test(remainder)) {
-                    const orderMatch = remainder.match(/(\d+)/);
-                    const order = orderMatch ? parseInt(orderMatch[1], 10) : 999;
-
-                    valStr.split(',').forEach((part) => {
-                      const trimmed = part.trim();
-                      const digits = trimmed.replace(/\D/g, '');
-                      if (digits.length >= 7 && digits.length <= 15 && !/[a-zA-Z]/.test(trimmed)) {
-                        entry.phones.push({ order, value: trimmed });
-                      }
-                    });
-                    return;
-                  }
-
-                  if (/\bemail\b/i.test(remainder)) {
-                    const orderMatch = remainder.match(/(\d+)/);
-                    const order = orderMatch ? parseInt(orderMatch[1], 10) : 999;
-
-                    valStr.split(',').forEach((part) => {
-                      const trimmed = part.trim();
-                      if (trimmed.includes('@') && /\S+@\S+\.\S+/.test(trimmed)) {
-                        entry.emails.push({ order, value: trimmed });
-                      }
-                    });
-                  }
-                });
-
-                const buildCards = (map: Map<number, ContactEntry>, roleLabel: string) => {
-                  return Array.from(map.values())
-                    .sort((a, b) => a.index - b.index)
-                    .map((person) => {
-                      const sortedPhones: string[] = [];
-                      person.phones
-                        .sort((a, b) => a.order - b.order)
-                        .forEach((p) => {
-                          if (!sortedPhones.includes(p.value)) sortedPhones.push(p.value);
-                        });
-
-                      const sortedEmails: string[] = [];
-                      person.emails
-                        .sort((a, b) => a.order - b.order)
-                        .forEach((e) => {
-                          if (!sortedEmails.includes(e.value)) sortedEmails.push(e.value);
-                        });
-
-                      if (
-                        sortedPhones.length === 0 &&
-                        sortedEmails.length === 0 &&
-                        !person.fname &&
-                        !person.lname &&
-                        !person.fullName
-                      ) {
-                        return null;
-                      }
-
-                      const displayName =
-                        person.fullName || [person.fname, person.lname].filter(Boolean).join(' ');
-
-                      return (
-                        <div
-                          key={`${roleLabel}-${person.index}`}
-                          className="bg-slate-950 p-4 rounded-xl border border-slate-800"
-                        >
-                          <p className="text-xs font-semibold text-indigo-400 mb-3 flex items-center gap-1.5">
-                            <User className="w-3.5 h-3.5" /> {roleLabel} {person.index}
-                            {displayName && (
-                              <span className="text-slate-300 font-medium ml-1">— {displayName}</span>
-                            )}
-                          </p>
-
-                          {/* Phones */}
-                          {sortedPhones.length > 0 ? (
-                            <div className="flex flex-col gap-2 mb-3">
-                              {sortedPhones.map((phone, idx) => (
-                                <div
-                                  key={idx}
-                                  className="flex items-center justify-between bg-slate-900 p-2.5 rounded-lg border border-slate-800"
-                                >
-                                  <span className="text-sm font-medium text-slate-200">{phone}</span>
-                                  <button
-                                    onClick={() =>
-                                      openCallModal(phone, selectedClaim, displayName, roleLabel)
-                                    }
-                                    className="bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
-                                  >
-                                    <PhoneCall className="w-3.5 h-3.5" /> Dial
-                                  </button>
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <p className="text-sm text-slate-500 italic mb-2">No phones</p>
-                          )}
-
-                          {/* Emails */}
-                          {sortedEmails.length > 0 ? (
-                            <div className="flex flex-col gap-2">
-                              {sortedEmails.map((email, idx) => (
-                                <div
-                                  key={idx}
-                                  className="flex items-center justify-between bg-slate-900 p-2.5 rounded-lg border border-slate-800"
-                                >
-                                  <span className="text-sm font-medium text-slate-200 truncate max-w-[180px]">
-                                    {email}
-                                  </span>
-                                  <button
-                                    onClick={() =>
-                                      openEmailModal(email, selectedClaim, 'relative', displayName)
-                                    }
-                                    className="bg-indigo-500/20 text-indigo-400 hover:bg-indigo-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
-                                  >
-                                    <Mail className="w-3.5 h-3.5" /> Email
-                                  </button>
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <p className="text-sm text-slate-500 italic">No emails recorded</p>
-                          )}
-                        </div>
-                      );
-                    });
-                };
-
-                return (
-                  <>
-                    {buildCards(relativesMap, 'Relative')}
-                    {buildCards(associatesMap, 'Associate')}
-                  </>
-                );
-              })()}
-            </div>
-
-            <div className="bg-slate-950 p-5 rounded-xl border border-slate-800 flex flex-col gap-4">
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <MessageSquare className="w-4 h-4 text-indigo-400" /> Call Notes & Activity History
-              </h3>
-              <form onSubmit={handleAddNote} className="flex gap-2">
-                <input
-                  type="text"
-                  placeholder="Log a call result, email sent, or note..."
-                  value={newNoteText}
-                  onChange={(e) => setNewNoteText(e.target.value)}
-                  className="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-indigo-500"
-                />
-                <button
-                  type="submit"
-                  disabled={isSavingNote || !newNoteText.trim()}
-                  className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold px-5 py-2.5 rounded-xl text-sm flex items-center gap-2"
-                >
-                  <Send className="w-4 h-4" />
-                  {isSavingNote ? 'Saving...' : 'Log Note'}
-                </button>
-              </form>
-
-              <div className="space-y-3 max-h-48 overflow-y-auto pr-1">
-                {isFetchingNotes ? (
-                  <p className="text-xs text-slate-500 text-center py-4">Loading activity...</p>
-                ) : notes.length === 0 ? (
-                  <p className="text-xs text-slate-500 text-center py-4">No activity logged yet.</p>
-                ) : (
-                  notes.map((note) => (
-                    <div key={note.note_id || note.id} className="bg-slate-900 border border-slate-800 rounded-lg p-3 text-xs flex flex-col gap-1">
-                      <div className="flex justify-between items-center text-slate-400">
-                        <span className="font-medium text-indigo-300">Agent Note</span>
-                        <span className="flex items-center gap-1 text-[10px]">
-                          <Clock className="w-3 h-3" />
-                          {new Date(note.created_at).toLocaleString()}
-                        </span>
-                      </div>
-                      <p className="text-slate-200 text-sm">{note.note_text}</p>
-                    </div>
-                  ))
+                {isAdmin && (
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-xs font-semibold text-slate-400 flex items-center gap-1.5">
+                      <Users className="w-4 h-4 text-emerald-400" /> Assign To
+                    </span>
+                    <select
+                      value={selectedClaim.assigned_to || 'unassigned'}
+                      onChange={(e) => handleAssignLead(e.target.value)}
+                      disabled={isAssigning}
+                      className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm font-semibold text-slate-200 focus:outline-none focus:border-emerald-500"
+                    >
+                      <option value="unassigned">— Unassigned —</option>
+                      {teamMembers.map(member => (
+                        <option key={member.id} value={member.id}>
+                          {member.full_name || 'Unnamed Agent'}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-slate-950 p-4 rounded-none border border-slate-800">
+                  <p className="text-xs text-slate-400 font-semibold mb-1 flex items-center gap-1.5">
+                    <Tag className="w-3.5 h-3.5 text-amber-400" /> Deal Type
+                  </p>
+                  <p className={`text-sm font-bold ${
+                    /tax/i.test(selectedDealType)
+                      ? 'text-amber-300'
+                      : /foreclosure/i.test(selectedDealType)
+                      ? 'text-sky-300'
+                      : 'text-slate-200'
+                  }`}>
+                    {selectedDealType || 'Not Specified'}
+                  </p>
+                </div>
+                <div className="bg-slate-950 p-4 rounded-none border border-slate-800">
+                  <p className="text-xs text-slate-400 font-semibold mb-1 flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-indigo-400" /> Full Property Address
+                  </p>
+                  <p className="text-sm text-slate-200">
+                    {[
+                      selectedClaim.prop_address,
+                      selectedClaim.prop_city,
+                      selectedClaim.prop_state,
+                      selectedClaim.prop_zip,
+                    ].filter(Boolean).join(', ') || 'No address listed'}
+                  </p>
+                </div>
+                <div className="bg-slate-950 p-4 rounded-none border border-slate-800">
+                  <p className="text-xs text-slate-400 font-semibold mb-1 flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-amber-400" /> Auction Date
+                  </p>
+                  <p className="text-sm font-medium text-amber-400">
+                    {selectedClaim.auction_date
+                      ? new Date(selectedClaim.auction_date).toLocaleDateString('en-US', {
+                          year: 'numeric',
+                          month: 'short',
+                          day: 'numeric',
+                        })
+                      : 'Not Scheduled'}
+                  </p>
+                </div>
+                <div className="bg-slate-950 p-4 rounded-none border border-slate-800">
+                  <p className="text-xs text-slate-400 font-semibold mb-1 flex items-center gap-1.5">
+                    <CircleDollarSign className="w-3.5 h-3.5 text-emerald-400" /> Excess Funds
+                  </p>
+                  <p className="text-sm font-bold text-emerald-400">
+                    {selectedClaim.excess_funds
+                      ? '$' + Number(selectedClaim.excess_funds).toLocaleString()
+                      : '$0.00'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <Phone className="w-4 h-4 text-indigo-400" /> Contact Information
+                </h3>
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  {renderPersonBlock('o1', 'Owner', selectedClaim)}
+                  {renderPersonBlock('o2', 'Owner 2', selectedClaim)}
+                  {renderPersonBlock('r1', 'Relative 1', selectedClaim)}
+                  {renderPersonBlock('r2', 'Relative 2', selectedClaim)}
+                  {renderPersonBlock('r3', 'Relative 3', selectedClaim)}
+                  {renderPersonBlock('r4', 'Relative 4', selectedClaim)}
+                  {renderPersonBlock('r5', 'Relative 5', selectedClaim)}
+
+                  {/* Relative 6+ and Associates */}
+                  {selectedClaim.custom_fields && typeof selectedClaim.custom_fields === 'object' && (() => {
+                    type ContactEntry = {
+                      index: number;
+                      fname: string;
+                      lname: string;
+                      fullName: string;
+                      phones: { order: number; value: string }[];
+                      emails: { order: number; value: string }[];
+                    };
+
+                    const relativesMap = new Map<number, ContactEntry>();
+                    const associatesMap = new Map<number, ContactEntry>();
+
+                    const getOrCreate = (map: Map<number, ContactEntry>, index: number): ContactEntry => {
+                      if (!map.has(index)) {
+                        map.set(index, {
+                          index,
+                          fname: '',
+                          lname: '',
+                          fullName: '',
+                          phones: [],
+                          emails: [],
+                        });
+                      }
+                      return map.get(index)!;
+                    };
+
+                    Object.entries(selectedClaim.custom_fields).forEach(([rawKey, rawVal]) => {
+                      if (rawVal === null || rawVal === undefined) return;
+                      const valStr = String(rawVal).trim();
+                      if (!valStr) return;
+
+                      const normKey = rawKey.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+
+                      const relMatch = normKey.match(/^(?:custom\s+)?(?:relative\s+|r)(\d+)\s*(.*)$/i);
+                      const assocMatch = !relMatch ? normKey.match(/^(?:custom\s+)?(?:associate\s+|a)(\d+)\s*(.*)$/i) : null;
+
+                      const match = relMatch || assocMatch;
+                      if (!match) return;
+
+                      const isRelative = Boolean(relMatch);
+                      const personIndex = parseInt(match[1], 10);
+
+                      if (isRelative && personIndex <= 5) return;
+
+                      const remainder = (match[2] || '').trim();
+                      const targetMap = isRelative ? relativesMap : associatesMap;
+                      const entry = getOrCreate(targetMap, personIndex);
+
+                      if (/^(first\s*name|fname)$/i.test(remainder)) {
+                        entry.fname = valStr;
+                        return;
+                      }
+                      if (/^(last\s*name|lname)$/i.test(remainder)) {
+                        entry.lname = valStr;
+                        return;
+                      }
+                      if (/^(full\s*name|name)$/i.test(remainder)) {
+                        entry.fullName = valStr;
+                        return;
+                      }
+
+                      if (/\b(phone|mobile|cell|tel)\b/i.test(remainder) && !/\b(type|status|carrier|line|score|dnc)\b/i.test(remainder)) {
+                        const orderMatch = remainder.match(/(\d+)/);
+                        const order = orderMatch ? parseInt(orderMatch[1], 10) : 999;
+
+                        valStr.split(',').forEach((part) => {
+                          const trimmed = part.trim();
+                          const digits = trimmed.replace(/\D/g, '');
+                          if (digits.length >= 7 && digits.length <= 15 && !/[a-zA-Z]/.test(trimmed)) {
+                            entry.phones.push({ order, value: trimmed });
+                          }
+                        });
+                        return;
+                      }
+
+                      if (/\bemail\b/i.test(remainder)) {
+                        const orderMatch = remainder.match(/(\d+)/);
+                        const order = orderMatch ? parseInt(orderMatch[1], 10) : 999;
+
+                        valStr.split(',').forEach((part) => {
+                          const trimmed = part.trim();
+                          if (trimmed.includes('@') && /\S+@\S+\.\S+/.test(trimmed)) {
+                            entry.emails.push({ order, value: trimmed });
+                          }
+                        });
+                      }
+                    });
+
+                    const buildCards = (map: Map<number, ContactEntry>, roleLabel: string) => {
+                      return Array.from(map.values())
+                        .sort((a, b) => a.index - b.index)
+                        .map((person) => {
+                          const sortedPhones: string[] = [];
+                          person.phones
+                            .sort((a, b) => a.order - b.order)
+                            .forEach((p) => {
+                              if (!sortedPhones.includes(p.value)) sortedPhones.push(p.value);
+                            });
+
+                          const sortedEmails: string[] = [];
+                          person.emails
+                            .sort((a, b) => a.order - b.order)
+                            .forEach((e) => {
+                              if (!sortedEmails.includes(e.value)) sortedEmails.push(e.value);
+                            });
+
+                          if (
+                            sortedPhones.length === 0 &&
+                            sortedEmails.length === 0 &&
+                            !person.fname &&
+                            !person.lname &&
+                            !person.fullName
+                          ) {
+                            return null;
+                          }
+
+                          const displayName =
+                            person.fullName || [person.fname, person.lname].filter(Boolean).join(' ');
+
+                          return (
+                            <div
+                              key={`${roleLabel}-${person.index}`}
+                              className="bg-slate-950 p-4 rounded-xl border border-slate-800"
+                            >
+                              <p className="text-xs font-semibold text-indigo-400 mb-3 flex items-center gap-1.5">
+                                <User className="w-3.5 h-3.5" /> {roleLabel} {person.index}
+                                {displayName && (
+                                  <span className="text-slate-300 font-medium ml-1">— {displayName}</span>
+                                )}
+                              </p>
+
+                              {/* Phones */}
+                              {sortedPhones.length > 0 ? (
+                                <div className="flex flex-col gap-2 mb-3">
+                                  {sortedPhones.map((phone, idx) => (
+                                    <div
+                                      key={idx}
+                                      className="flex items-center justify-between bg-slate-900 p-2.5 rounded-lg border border-slate-800"
+                                    >
+                                      <span className="text-sm font-medium text-slate-200">{phone}</span>
+                                      <button
+                                        onClick={() =>
+                                          openCallModal(phone, selectedClaim, displayName, roleLabel)
+                                        }
+                                        className="bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
+                                      >
+                                        <PhoneCall className="w-3.5 h-3.5" /> Dial
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <p className="text-sm text-slate-500 italic mb-2">No phones</p>
+                              )}
+
+                              {/* Emails */}
+                              {sortedEmails.length > 0 ? (
+                                <div className="flex flex-col gap-2">
+                                  {sortedEmails.map((email, idx) => (
+                                    <div
+                                      key={idx}
+                                      className="flex items-center justify-between bg-slate-900 p-2.5 rounded-lg border border-slate-800"
+                                    >
+                                      <span className="text-sm font-medium text-slate-200 truncate max-w-[180px]">
+                                        {email}
+                                      </span>
+                                      <button
+                                        onClick={() =>
+                                          openEmailModal(email, selectedClaim, 'relative', displayName)
+                                        }
+                                        className="bg-indigo-500/20 text-indigo-400 hover:bg-indigo-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
+                                      >
+                                        <Mail className="w-3.5 h-3.5" /> Email
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <p className="text-sm text-slate-500 italic">No emails recorded</p>
+                              )}
+                            </div>
+                          );
+                        });
+                    };
+
+                    return (
+                      <>
+                        {buildCards(relativesMap, 'Relative')}
+                        {buildCards(associatesMap, 'Associate')}
+                      </>
+                    );
+                  })()}
+                </div>
+              </div>
+
+              <div className="bg-slate-950 p-5 rounded-none border border-slate-800 flex flex-col gap-4">
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <MessageSquare className="w-4 h-4 text-indigo-400" /> Call Notes & Activity History
+                </h3>
+                <form onSubmit={handleAddNote} className="flex gap-2">
+                  <input
+                    type="text"
+                    placeholder="Log a call result, email sent, or note..."
+                    value={newNoteText}
+                    onChange={(e) => setNewNoteText(e.target.value)}
+                    className="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-indigo-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isSavingNote || !newNoteText.trim()}
+                    className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold px-5 py-2.5 rounded-xl text-sm flex items-center gap-2"
+                  >
+                    <Send className="w-4 h-4" />
+                    {isSavingNote ? 'Saving...' : 'Log Note'}
+                  </button>
+                </form>
+
+                <div className="space-y-3 max-h-56 overflow-y-auto pr-1">
+                  {isFetchingNotes ? (
+                    <p className="text-xs text-slate-500 text-center py-4">Loading activity...</p>
+                  ) : notes.length === 0 ? (
+                    <p className="text-xs text-slate-500 text-center py-4">No activity logged yet.</p>
+                  ) : (
+                    notes.map((note) => (
+                      <div key={note.note_id || note.id} className="bg-slate-900 border border-slate-800 rounded-lg p-3 text-xs flex flex-col gap-1">
+                        <div className="flex justify-between items-center text-slate-400">
+                          <span className="font-medium text-indigo-300">Agent Note</span>
+                          <span className="flex items-center gap-1 text-[10px]">
+                            <Clock className="w-3 h-3" />
+                            {new Date(note.created_at).toLocaleString()}
+                          </span>
+                        </div>
+                        <p className="text-slate-200 text-sm">{note.note_text}</p>
+                      </div>
+                    ))
+                  )}
+                </div>
               </div>
             </div>
           </div>
