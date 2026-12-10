@@ -2,7 +2,7 @@
 
 import WalletModal from './WalletModal';
 import TeamChatDrawer from './TeamChatDrawer';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '../../lib/supabase';
 import {
@@ -10,7 +10,7 @@ import {
   CircleDollarSign, X, Phone, PhoneCall, Mail, User, MapPin, MessageSquare,
   Send, Clock, Tag, Users, Menu, LayoutDashboard, PhoneCall as PhoneIcon,
   Mail as MailIcon, Settings, Wallet, ChevronLeft, ChevronRight, Trash2, PenTool,
-  ArrowLeft
+  ArrowLeft, BarChart3
 } from 'lucide-react';
 import { Device } from '@twilio/voice-sdk';
 
@@ -24,6 +24,18 @@ const STATUS_OPTIONS = [
 ];
 
 const FILTER_TABS = ['All', 'New Lead', 'Contacted', 'In Negotiation', 'Under Contract', 'Closed Won', 'Closed Lost'];
+
+type AttemptSummary = {
+  count: number;
+  lastBy: string;
+  lastAt: string;
+};
+
+function normalizePhoneDigits(raw: string): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length === 11 && digits.startsWith('1')) return digits.slice(1);
+  return digits;
+}
 
 /**
  * Deterministic sorter:
@@ -73,6 +85,11 @@ export default function Dashboard() {
   const [isSavingNote, setIsSavingNote] = useState(false);
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
   const [isAssigning, setIsAssigning] = useState(false);
+
+  // Company-wide outreach attempt counters for selectedClaim
+  const [phoneAttempts, setPhoneAttempts] = useState<Record<string, AttemptSummary>>({});
+  const [emailAttempts, setEmailAttempts] = useState<Record<string, AttemptSummary>>({});
+  const [loadingAttempts, setLoadingAttempts] = useState(false);
 
   const [isWalletOpen, setIsWalletOpen] = useState(false);
   const [walletBalance, setWalletBalance] = useState(0.00);
@@ -179,14 +196,13 @@ export default function Dashboard() {
           setClaims(sortClaimsForRole(claimsData, isAgentUser));
         }
 
-        if (!isAgentUser) {
-          const { data: teamData } = await supabase
-            .from('profiles')
-            .select('id, full_name, role')
-            .eq('company_id', profileData.company_id);
+        // Load team directory so attempt tooltips & assignments resolve member names across all roles
+        const { data: teamData } = await supabase
+          .from('profiles')
+          .select('id, full_name, role')
+          .eq('company_id', profileData.company_id);
 
-          if (teamData) setTeamMembers(teamData);
-        }
+        if (teamData) setTeamMembers(teamData);
       } catch (error: any) {
         console.error('Dashboard Error:', error.message);
       } finally {
@@ -196,10 +212,152 @@ export default function Dashboard() {
     authenticateAndFetchData();
   }, [router]);
 
+  const fetchNotesForClaim = useCallback(async (claimId: string) => {
+    setIsFetchingNotes(true);
+    const { data, error } = await supabase
+      .from('notes')
+      .select('*')
+      .eq('claim_id', claimId)
+      .order('created_at', { ascending: false });
+    if (!error && data) setNotes(data);
+    setIsFetchingNotes(false);
+  }, []);
+
+  // Fetch company-wide dial & email attempts for all contacts on the opened claim
+  const fetchAttemptsForClaim = useCallback(async (claim: any) => {
+    if (!claim || !profile?.company_id) {
+      setPhoneAttempts({});
+      setEmailAttempts({});
+      return;
+    }
+
+    setLoadingAttempts(true);
+    try {
+      const normalizedPhones = new Set<string>();
+      const normalizedEmails = new Set<string>();
+
+      const addPhones = (raw: any) => {
+        if (!raw) return;
+        String(raw).split(',').forEach((p) => {
+          const norm = normalizePhoneDigits(p);
+          if (norm.length >= 7) normalizedPhones.add(norm);
+        });
+      };
+
+      const addEmails = (raw: any) => {
+        if (!raw) return;
+        String(raw).split(',').forEach((e) => {
+          const clean = e.trim().toLowerCase();
+          if (clean.includes('@')) normalizedEmails.add(clean);
+        });
+      };
+
+      addPhones(claim.o1_phones);
+      addPhones(claim.o2_phones);
+      addEmails(claim.o1_emails);
+      addEmails(claim.o2_emails);
+
+      for (let i = 1; i <= 5; i++) {
+        addPhones(claim[`r${i}_phones`]);
+        addEmails(claim[`r${i}_emails`]);
+      }
+
+      if (claim.custom_fields && typeof claim.custom_fields === 'object') {
+        Object.entries(claim.custom_fields).forEach(([key, val]) => {
+          if (!val) return;
+          const str = String(val);
+          if (/phone|mobile|cell|tel/i.test(key)) addPhones(str);
+          if (/email|mail/i.test(key) && str.includes('@')) addEmails(str);
+        });
+      }
+
+      const resolveMemberName = (userId: string | null) => {
+        if (!userId) return 'Team Member';
+        const found = teamMembers.find((m) => m.id === userId);
+        if (found?.full_name) return found.full_name;
+        if (userId === profile?.id && profile?.full_name) return profile.full_name;
+        return 'Team Member';
+      };
+
+      const nextPhoneMap: Record<string, AttemptSummary> = {};
+      if (normalizedPhones.size > 0) {
+        const tailFilters = Array.from(normalizedPhones)
+          .map((p) => `phone_number_dialed.ilike.%${p.slice(-4)}%`)
+          .join(',');
+
+        const { data: callRows } = await supabase
+          .from('call_logs')
+          .select('phone_number_dialed, agent_id, created_at')
+          .eq('company_id', profile.company_id)
+          .or(tailFilters)
+          .order('created_at', { ascending: false });
+
+        if (callRows) {
+          for (const row of callRows) {
+            const norm = normalizePhoneDigits(row.phone_number_dialed);
+            if (!normalizedPhones.has(norm)) continue;
+            if (!nextPhoneMap[norm]) {
+              nextPhoneMap[norm] = {
+                count: 1,
+                lastBy: resolveMemberName(row.agent_id),
+                lastAt: row.created_at || '',
+              };
+            } else {
+              nextPhoneMap[norm].count += 1;
+            }
+          }
+        }
+      }
+
+      const nextEmailMap: Record<string, AttemptSummary> = {};
+      if (normalizedEmails.size > 0) {
+        const emailFilters = Array.from(normalizedEmails)
+          .map((em) => `recipient_email.ilike.${em}`)
+          .join(',');
+
+        const { data: emailRows } = await supabase
+          .from('email_logs')
+          .select('recipient_email, sent_by, sent_at')
+          .eq('company_id', profile.company_id)
+          .or(emailFilters)
+          .order('sent_at', { ascending: false });
+
+        if (emailRows) {
+          for (const row of emailRows) {
+            const clean = String(row.recipient_email || '').trim().toLowerCase();
+            if (!normalizedEmails.has(clean)) continue;
+            if (!nextEmailMap[clean]) {
+              nextEmailMap[clean] = {
+                count: 1,
+                lastBy: resolveMemberName(row.sent_by),
+                lastAt: row.sent_at || '',
+              };
+            } else {
+              nextEmailMap[clean].count += 1;
+            }
+          }
+        }
+      }
+
+      setPhoneAttempts(nextPhoneMap);
+      setEmailAttempts(nextEmailMap);
+    } catch (err) {
+      console.error('Failed to load contact attempts:', err);
+    } finally {
+      setLoadingAttempts(false);
+    }
+  }, [profile, teamMembers]);
+
   useEffect(() => {
-    if (selectedClaim?.id) fetchNotesForClaim(selectedClaim.id);
-    else setNotes([]);
-  }, [selectedClaim]);
+    if (selectedClaim?.id) {
+      fetchNotesForClaim(selectedClaim.id);
+      fetchAttemptsForClaim(selectedClaim);
+    } else {
+      setNotes([]);
+      setPhoneAttempts({});
+      setEmailAttempts({});
+    }
+  }, [selectedClaim, fetchNotesForClaim, fetchAttemptsForClaim]);
 
   // Call timer
   useEffect(() => {
@@ -215,17 +373,6 @@ export default function Dashboard() {
     };
   }, [callStatus]);
 
-  const fetchNotesForClaim = async (claimId: string) => {
-    setIsFetchingNotes(true);
-    const { data, error } = await supabase
-      .from('notes')
-      .select('*')
-      .eq('claim_id', claimId)
-      .order('created_at', { ascending: false });
-    if (!error && data) setNotes(data);
-    setIsFetchingNotes(false);
-  };
-
   const handleBulkAssign = async () => {
     if (!assignAgentId || selectedIds.length === 0) return;
     setIsBulkAssigning(true);
@@ -234,7 +381,6 @@ export default function Dashboard() {
       const value = assignAgentId === 'unassigned' ? null : assignAgentId;
       const baseAssignTime = Date.now();
 
-      // Update each selected claim with assigned_to + _assigned_at timestamp in custom_fields
       await Promise.all(
         selectedIds.map(async (id, idx) => {
           const existing = claims.find((c) => c.id === id);
@@ -526,6 +672,9 @@ www.tessaholdingsgroup.com`);
 
       alert('Email sent successfully!');
       setIsEmailModalOpen(false);
+      if (selectedClaim) {
+        fetchAttemptsForClaim(selectedClaim);
+      }
     } catch (err: any) {
       console.error(err);
       alert('Failed to send email: ' + err.message);
@@ -607,7 +756,7 @@ www.tessaholdingsgroup.com`);
       const { data: { session } } = await supabase.auth.getSession();
 
       if (callPhone && profile?.company_id) {
-        await supabase.from('call_logs').insert({
+        const basePayload = {
           company_id: profile.company_id,
           agent_id: session?.user?.id || null,
           phone_number_dialed: callPhone,
@@ -616,7 +765,15 @@ www.tessaholdingsgroup.com`);
           duration_seconds: callSeconds || 0,
           billed_minutes: Math.ceil((callSeconds || 0) / 60),
           agent_notes: callNote.trim() || null,
-        });
+        };
+
+        const { error: insertWithClaimErr } = await supabase
+          .from('call_logs')
+          .insert({ ...basePayload, claim_id: selectedClaim?.id || null });
+
+        if (insertWithClaimErr) {
+          await supabase.from('call_logs').insert(basePayload);
+        }
       }
 
       if (callNote.trim() && selectedClaim?.id) {
@@ -627,6 +784,10 @@ www.tessaholdingsgroup.com`);
           note_text: `[Call ${callPhone}] ${callNote.trim()}`
         });
         fetchNotesForClaim(selectedClaim.id);
+      }
+
+      if (selectedClaim) {
+        fetchAttemptsForClaim(selectedClaim);
       }
     } catch (err) {
       console.error('Error saving call data:', err);
@@ -643,6 +804,34 @@ www.tessaholdingsgroup.com`);
     const m = Math.floor(seconds / 60).toString().padStart(2, '0');
     const s = (seconds % 60).toString().padStart(2, '0');
     return `${m}:${s}`;
+  };
+
+  const renderAttemptBadge = (summary?: AttemptSummary) => {
+    const count = summary?.count || 0;
+    const label = count === 1 ? '1 Attempt' : `${count} Attempts`;
+
+    let badgeStyle = 'bg-slate-800/80 text-slate-400 border-slate-700';
+    if (count === 1) {
+      badgeStyle = 'bg-sky-500/15 text-sky-300 border-sky-500/30';
+    } else if (count === 2) {
+      badgeStyle = 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+    } else if (count >= 3) {
+      badgeStyle = 'bg-rose-500/15 text-rose-300 border-rose-500/30';
+    }
+
+    const tooltip =
+      count > 0 && summary?.lastAt
+        ? `Company total: ${label} • Last by ${summary.lastBy} on ${new Date(summary.lastAt).toLocaleString()}`
+        : 'Not attempted yet by anyone on the team';
+
+    return (
+      <span
+        title={tooltip}
+        className={`px-2 py-1 rounded-md text-[11px] font-semibold border whitespace-nowrap ${badgeStyle}`}
+      >
+        {loadingAttempts ? '...' : label}
+      </span>
+    );
   };
 
   const filteredClaims = claims.filter(c => {
@@ -740,15 +929,19 @@ www.tessaholdingsgroup.com`);
             {phones.split(',').map((phoneStr: string, idx: number) => {
               const phone = phoneStr.trim();
               if (!phone) return null;
+              const attemptInfo = phoneAttempts[normalizePhoneDigits(phone)];
               return (
-                <div key={idx} className="flex items-center justify-between bg-slate-900 p-2.5 rounded-lg border border-slate-800">
-                  <span className="text-sm font-medium text-slate-200">{phone}</span>
-                  <button
-                    onClick={() => openCallModal(phone, claim, fullName, isOwner ? '' : roleLabel)}
-                    className="bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
-                  >
-                    <PhoneCall className="w-3.5 h-3.5" /> Dial
-                  </button>
+                <div key={idx} className="flex items-center justify-between gap-2 bg-slate-900 p-2.5 rounded-lg border border-slate-800">
+                  <span className="text-sm font-medium text-slate-200 truncate">{phone}</span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {renderAttemptBadge(attemptInfo)}
+                    <button
+                      onClick={() => openCallModal(phone, claim, fullName, isOwner ? '' : roleLabel)}
+                      className="bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
+                    >
+                      <PhoneCall className="w-3.5 h-3.5" /> Dial
+                    </button>
+                  </div>
                 </div>
               );
             })}
@@ -762,15 +955,19 @@ www.tessaholdingsgroup.com`);
             {emails.split(',').map((emailStr: string, idx: number) => {
               const email = emailStr.trim();
               if (!email) return null;
+              const attemptInfo = emailAttempts[email.toLowerCase()];
               return (
-                <div key={idx} className="flex items-center justify-between bg-slate-900 p-2.5 rounded-lg border border-slate-800">
-                  <span className="text-sm font-medium text-slate-200 truncate max-w-[180px]">{email}</span>
-                  <button
-                    onClick={() => openEmailModal(email, claim, isOwner ? 'owner' : 'relative', fullName)}
-                    className="bg-indigo-500/20 text-indigo-400 hover:bg-indigo-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
-                  >
-                    <Mail className="w-3.5 h-3.5" /> Email
-                  </button>
+                <div key={idx} className="flex items-center justify-between gap-2 bg-slate-900 p-2.5 rounded-lg border border-slate-800">
+                  <span className="text-sm font-medium text-slate-200 truncate max-w-[160px]">{email}</span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {renderAttemptBadge(attemptInfo)}
+                    <button
+                      onClick={() => openEmailModal(email, claim, isOwner ? 'owner' : 'relative', fullName)}
+                      className="bg-indigo-500/20 text-indigo-400 hover:bg-indigo-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
+                    >
+                      <Mail className="w-3.5 h-3.5" /> Email
+                    </button>
+                  </div>
                 </div>
               );
             })}
@@ -812,6 +1009,7 @@ www.tessaholdingsgroup.com`);
 
         <nav className="flex-1 p-3 space-y-1">
           <SidebarItem icon={<LayoutDashboard className="w-5 h-5" />} label="Dashboard" active open={sidebarOpen} onClick={() => {}} />
+          <SidebarItem icon={<BarChart3 className="w-5 h-5" />} label="Performance Record" open={sidebarOpen} onClick={() => router.push('/dashboard/performance')} />
           <SidebarItem icon={<PhoneIcon className="w-5 h-5" />} label="Call Logs" open={sidebarOpen} onClick={() => router.push('/dashboard/call-logs')} />
           <SidebarItem icon={<MailIcon className="w-5 h-5" />} label="Email Logs" open={sidebarOpen} onClick={() => router.push('/dashboard/email-logs')} />
           <SidebarItem icon={<CircleDollarSign className="w-5 h-5" />} label="Deals / Closed Won" open={sidebarOpen} onClick={() => router.push('/dashboard/deals')} />
@@ -1428,22 +1626,28 @@ www.tessaholdingsgroup.com`);
 
                               {sortedPhones.length > 0 ? (
                                 <div className="flex flex-col gap-2 mb-3">
-                                  {sortedPhones.map((phone, idx) => (
-                                    <div
-                                      key={idx}
-                                      className="flex items-center justify-between bg-slate-900 p-2.5 rounded-lg border border-slate-800"
-                                    >
-                                      <span className="text-sm font-medium text-slate-200">{phone}</span>
-                                      <button
-                                        onClick={() =>
-                                          openCallModal(phone, selectedClaim, displayName, `${roleLabel} ${person.index}`)
-                                        }
-                                        className="bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
+                                  {sortedPhones.map((phone, idx) => {
+                                    const attemptInfo = phoneAttempts[normalizePhoneDigits(phone)];
+                                    return (
+                                      <div
+                                        key={idx}
+                                        className="flex items-center justify-between gap-2 bg-slate-900 p-2.5 rounded-lg border border-slate-800"
                                       >
-                                        <PhoneCall className="w-3.5 h-3.5" /> Dial
-                                      </button>
-                                    </div>
-                                  ))}
+                                        <span className="text-sm font-medium text-slate-200 truncate">{phone}</span>
+                                        <div className="flex items-center gap-2 shrink-0">
+                                          {renderAttemptBadge(attemptInfo)}
+                                          <button
+                                            onClick={() =>
+                                              openCallModal(phone, selectedClaim, displayName, `${roleLabel} ${person.index}`)
+                                            }
+                                            className="bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
+                                          >
+                                            <PhoneCall className="w-3.5 h-3.5" /> Dial
+                                          </button>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
                                 </div>
                               ) : (
                                 <p className="text-sm text-slate-500 italic mb-2">No phones</p>
@@ -1451,24 +1655,30 @@ www.tessaholdingsgroup.com`);
 
                               {sortedEmails.length > 0 ? (
                                 <div className="flex flex-col gap-2">
-                                  {sortedEmails.map((email, idx) => (
-                                    <div
-                                      key={idx}
-                                      className="flex items-center justify-between bg-slate-900 p-2.5 rounded-lg border border-slate-800"
-                                    >
-                                      <span className="text-sm font-medium text-slate-200 truncate max-w-[180px]">
-                                        {email}
-                                      </span>
-                                      <button
-                                        onClick={() =>
-                                          openEmailModal(email, selectedClaim, 'relative', displayName)
-                                        }
-                                        className="bg-indigo-500/20 text-indigo-400 hover:bg-indigo-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
+                                  {sortedEmails.map((email, idx) => {
+                                    const attemptInfo = emailAttempts[email.toLowerCase()];
+                                    return (
+                                      <div
+                                        key={idx}
+                                        className="flex items-center justify-between gap-2 bg-slate-900 p-2.5 rounded-lg border border-slate-800"
                                       >
-                                        <Mail className="w-3.5 h-3.5" /> Email
-                                      </button>
-                                    </div>
-                                  ))}
+                                        <span className="text-sm font-medium text-slate-200 truncate max-w-[160px]">
+                                          {email}
+                                        </span>
+                                        <div className="flex items-center gap-2 shrink-0">
+                                          {renderAttemptBadge(attemptInfo)}
+                                          <button
+                                            onClick={() =>
+                                              openEmailModal(email, selectedClaim, 'relative', displayName)
+                                            }
+                                            className="bg-indigo-500/20 text-indigo-400 hover:bg-indigo-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
+                                          >
+                                            <Mail className="w-3.5 h-3.5" /> Email
+                                          </button>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
                                 </div>
                               ) : (
                                 <p className="text-sm text-slate-500 italic">No emails recorded</p>
