@@ -2,6 +2,7 @@
 
 import WalletModal from './WalletModal';
 import TeamChatDrawer from './TeamChatDrawer';
+import AddClaimModal from './AddClaimModal';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '../../lib/supabase';
@@ -10,7 +11,7 @@ import {
   CircleDollarSign, X, Phone, PhoneCall, Mail, User, MapPin, MessageSquare,
   Send, Clock, Tag, Users, Menu, LayoutDashboard, PhoneCall as PhoneIcon,
   Mail as MailIcon, Settings, Wallet, ChevronLeft, ChevronRight, Trash2, PenTool,
-  ArrowLeft, BarChart3
+  ArrowLeft, BarChart3, Plus, Pencil, Check, UserPlus, Save
 } from 'lucide-react';
 import { Device } from '@twilio/voice-sdk';
 
@@ -31,17 +32,21 @@ type AttemptSummary = {
   lastAt: string;
 };
 
+type ContactTarget = {
+  kind: 'owner' | 'dynamic';
+  ownerPrefix?: 'o1' | 'o2';
+  role?: 'Relative' | 'Associate';
+  index?: number;
+  fname?: string;
+  lname?: string;
+};
+
 function normalizePhoneDigits(raw: string): string {
   const digits = String(raw || '').replace(/\D/g, '');
   if (digits.length === 11 && digits.startsWith('1')) return digits.slice(1);
   return digits;
 }
 
-/**
- * Deterministic sorter:
- * - Admin/Manager: newest imported batches stay strictly at the top (created_at DESC, nulls last, _import_order ASC)
- * - Agent: newly assigned leads stay strictly at the top (_assigned_at DESC, falling back to created_at DESC)
- */
 function sortClaimsForRole(list: any[], isAgentView: boolean): any[] {
   return [...list].sort((a, b) => {
     const aCreated = a.created_at ? new Date(a.created_at).getTime() : 0;
@@ -85,6 +90,59 @@ export default function Dashboard() {
   const [isSavingNote, setIsSavingNote] = useState(false);
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
   const [isAssigning, setIsAssigning] = useState(false);
+
+  // Manual Add Auction Modal
+  const [isAddClaimOpen, setIsAddClaimOpen] = useState(false);
+
+  // Inline Edit Auction & Property Details State
+  const [isEditingAuctionInfo, setIsEditingAuctionInfo] = useState(false);
+  const [isSavingAuctionInfo, setIsSavingAuctionInfo] = useState(false);
+  const [editAuctionDraft, setEditAuctionDraft] = useState({
+    deal_type: '',
+    county: '',
+    case_number: '',
+    auction_date: '',
+    excess_funds: '',
+    prop_address: '',
+    prop_city: '',
+    prop_state: '',
+    prop_zip: '',
+    o1_fname: '',
+    o1_lname: '',
+    o2_fname: '',
+    o2_lname: '',
+  });
+
+  // Inline Contact Add / Edit / Delete State
+  const [addingContactChannel, setAddingContactChannel] = useState<{
+    cardKey: string;
+    channel: 'phone' | 'email';
+  } | null>(null);
+  const [newContactValue, setNewContactValue] = useState('');
+
+  const [editingContactItem, setEditingContactItem] = useState<{
+    cardKey: string;
+    channel: 'phone' | 'email';
+    itemIndex: number;
+    value: string;
+  } | null>(null);
+
+  const [confirmDeleteContactItem, setConfirmDeleteContactItem] = useState<{
+    cardKey: string;
+    channel: 'phone' | 'email';
+    itemIndex: number;
+  } | null>(null);
+
+  const [isSavingContactMutation, setIsSavingContactMutation] = useState(false);
+
+  // Add New Relative / Associate inside Claim Details
+  const [newPersonForm, setNewPersonForm] = useState<{
+    role: 'Relative' | 'Associate';
+    fname: string;
+    lname: string;
+    phone: string;
+    email: string;
+  } | null>(null);
 
   // Company-wide outreach attempt counters for selectedClaim
   const [phoneAttempts, setPhoneAttempts] = useState<Record<string, AttemptSummary>>({});
@@ -196,7 +254,6 @@ export default function Dashboard() {
           setClaims(sortClaimsForRole(claimsData, isAgentUser));
         }
 
-        // Load team directory so attempt tooltips & assignments resolve member names across all roles
         const { data: teamData } = await supabase
           .from('profiles')
           .select('id, full_name, role')
@@ -223,7 +280,6 @@ export default function Dashboard() {
     setIsFetchingNotes(false);
   }, []);
 
-  // Fetch company-wide dial & email attempts for all contacts on the opened claim
   const fetchAttemptsForClaim = useCallback(async (claim: any) => {
     if (!claim || !profile?.company_id) {
       setPhoneAttempts({});
@@ -356,8 +412,13 @@ export default function Dashboard() {
       setNotes([]);
       setPhoneAttempts({});
       setEmailAttempts({});
+      setIsEditingAuctionInfo(false);
+      setAddingContactChannel(null);
+      setEditingContactItem(null);
+      setConfirmDeleteContactItem(null);
+      setNewPersonForm(null);
     }
-  }, [selectedClaim, fetchNotesForClaim, fetchAttemptsForClaim]);
+  }, [selectedClaim?.id, fetchNotesForClaim, fetchAttemptsForClaim]);
 
   // Call timer
   useEffect(() => {
@@ -372,6 +433,246 @@ export default function Dashboard() {
       if (timerRef.current) clearInterval(timerRef.current);
     };
   }, [callStatus]);
+
+  // Helper to sync updated claim across state + attempt badges
+  const applyUpdatedClaim = (updatedClaim: any) => {
+    const isAgentView = (profile?.role || '').trim().toLowerCase() === 'agent';
+    setSelectedClaim(updatedClaim);
+    setClaims((prev) =>
+      sortClaimsForRole(
+        prev.map((c) => (c.id === updatedClaim.id ? updatedClaim : c)),
+        isAgentView
+      )
+    );
+    fetchAttemptsForClaim(updatedClaim);
+  };
+
+  // Start editing auction & property metadata
+  const startEditingAuctionInfo = () => {
+    if (!selectedClaim) return;
+    const rawDate = selectedClaim.auction_date
+      ? String(selectedClaim.auction_date).slice(0, 10)
+      : '';
+    setEditAuctionDraft({
+      deal_type: getDealType(selectedClaim),
+      county: selectedClaim.county || '',
+      case_number: selectedClaim.case_number || '',
+      auction_date: rawDate,
+      excess_funds: selectedClaim.excess_funds !== null && selectedClaim.excess_funds !== undefined
+        ? String(selectedClaim.excess_funds)
+        : '',
+      prop_address: selectedClaim.prop_address || '',
+      prop_city: selectedClaim.prop_city || '',
+      prop_state: selectedClaim.prop_state || '',
+      prop_zip: selectedClaim.prop_zip || '',
+      o1_fname: selectedClaim.o1_fname || '',
+      o1_lname: selectedClaim.o1_lname || '',
+      o2_fname: selectedClaim.o2_fname || '',
+      o2_lname: selectedClaim.o2_lname || '',
+    });
+    setIsEditingAuctionInfo(true);
+  };
+
+  const handleSaveAuctionInfo = async () => {
+    if (!selectedClaim?.id) return;
+    setIsSavingAuctionInfo(true);
+    try {
+      const parsedSurplus = editAuctionDraft.excess_funds.trim()
+        ? Number(editAuctionDraft.excess_funds.replace(/[^0-9.-]/g, ''))
+        : null;
+
+      const nextCustomFields = { ...(selectedClaim.custom_fields || {}) };
+      if (editAuctionDraft.deal_type.trim()) {
+        nextCustomFields.deal_type = editAuctionDraft.deal_type.trim();
+      } else {
+        delete nextCustomFields.deal_type;
+      }
+
+      const updates: Record<string, any> = {
+        county: editAuctionDraft.county.trim() || null,
+        case_number: editAuctionDraft.case_number.trim() || null,
+        auction_date: editAuctionDraft.auction_date || null,
+        excess_funds: parsedSurplus !== null && !Number.isNaN(parsedSurplus) ? parsedSurplus : null,
+        prop_address: editAuctionDraft.prop_address.trim() || null,
+        prop_city: editAuctionDraft.prop_city.trim() || null,
+        prop_state: editAuctionDraft.prop_state.trim() || null,
+        prop_zip: editAuctionDraft.prop_zip.trim() || null,
+        o1_fname: editAuctionDraft.o1_fname.trim() || null,
+        o1_lname: editAuctionDraft.o1_lname.trim() || null,
+        o2_fname: editAuctionDraft.o2_fname.trim() || null,
+        o2_lname: editAuctionDraft.o2_lname.trim() || null,
+        custom_fields: nextCustomFields,
+      };
+
+      const { data, error } = await supabase
+        .from('claims')
+        .update(updates)
+        .eq('id', selectedClaim.id)
+        .select('*')
+        .single();
+
+      if (error) throw error;
+
+      applyUpdatedClaim(data);
+      setIsEditingAuctionInfo(false);
+    } catch (err: any) {
+      alert('Failed to update auction details: ' + err.message);
+    } finally {
+      setIsSavingAuctionInfo(false);
+    }
+  };
+
+  // Persist an updated phone or email list for any Owner, Relative, or Associate
+  const persistContactChannelList = async (
+    target: ContactTarget,
+    channel: 'phone' | 'email',
+    nextList: string[]
+  ) => {
+    if (!selectedClaim?.id) return;
+    setIsSavingContactMutation(true);
+    try {
+      const cleanedList = nextList.map((s) => s.trim()).filter(Boolean);
+      const joinedValue = cleanedList.length > 0 ? cleanedList.join(', ') : null;
+      const updates: Record<string, any> = {};
+
+      if (target.kind === 'owner' && target.ownerPrefix) {
+        const col = channel === 'phone' ? `${target.ownerPrefix}_phones` : `${target.ownerPrefix}_emails`;
+        updates[col] = joinedValue;
+      } else if (target.kind === 'dynamic' && target.role && typeof target.index === 'number') {
+        const nextCustomFields = { ...(selectedClaim.custom_fields || {}) };
+        const role = target.role;
+        const idx = target.index;
+
+        // Clean any old matching keys in custom_fields so deleted items never ghost back
+        const prefixRegex =
+          role === 'Relative'
+            ? new RegExp(`^(?:custom\\s+)?(?:relative|rel|r)\\s*${idx}(?:\\s+(.*))?$`, 'i')
+            : new RegExp(`^(?:custom\\s+)?(?:associate|assoc|a)\\s*${idx}(?:\\s+(.*))?$`, 'i');
+
+        for (const key of Object.keys(nextCustomFields)) {
+          const normKey = key.replace(/[^a-zA-Z0-9]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+          const m = normKey.match(prefixRegex);
+          if (!m) continue;
+          const rem = (m[1] || '').trim();
+          if (channel === 'phone' && /\b(?:phone|phones|mobile|mobiles|cell|cells|tel|telephone)\b/i.test(rem)) {
+            delete nextCustomFields[key];
+          }
+          if (channel === 'email' && /\b(?:email|emails|e\s*mail)\b/i.test(rem)) {
+            delete nextCustomFields[key];
+          }
+        }
+
+        if (role === 'Relative' && idx >= 1 && idx <= 5) {
+          const col = channel === 'phone' ? `r${idx}_phones` : `r${idx}_emails`;
+          updates[col] = joinedValue;
+          updates.custom_fields = nextCustomFields;
+        } else {
+          if (target.fname) nextCustomFields[`${role} ${idx} First Name`] = target.fname;
+          if (target.lname) nextCustomFields[`${role} ${idx} Last Name`] = target.lname;
+          const canonicalKey = channel === 'phone' ? `${role} ${idx} Phones` : `${role} ${idx} Emails`;
+          if (joinedValue) {
+            nextCustomFields[canonicalKey] = joinedValue;
+          }
+          updates.custom_fields = nextCustomFields;
+        }
+      }
+
+      const { data, error } = await supabase
+        .from('claims')
+        .update(updates)
+        .eq('id', selectedClaim.id)
+        .select('*')
+        .single();
+
+      if (error) throw error;
+
+      applyUpdatedClaim(data);
+    } catch (err: any) {
+      alert('Failed to update contact: ' + err.message);
+    } finally {
+      setIsSavingContactMutation(false);
+    }
+  };
+
+  // Add a brand-new Relative or Associate directly inside Claim Details
+  const handleSaveNewPersonToClaim = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedClaim?.id || !newPersonForm) return;
+
+    const { role, fname, lname, phone, email } = newPersonForm;
+    if (!fname.trim() && !lname.trim() && !phone.trim() && !email.trim()) return;
+
+    setIsSavingContactMutation(true);
+    try {
+      const updates: Record<string, any> = {};
+      const nextCustomFields = { ...(selectedClaim.custom_fields || {}) };
+
+      if (role === 'Relative') {
+        // Find first empty native slot r1..r5, otherwise place in custom_fields Relative 6+
+        let targetSlot = 0;
+        for (let i = 1; i <= 5; i++) {
+          const hasNative =
+            selectedClaim[`r${i}_fname`] ||
+            selectedClaim[`r${i}_lname`] ||
+            selectedClaim[`r${i}_phones`] ||
+            selectedClaim[`r${i}_emails`];
+          if (!hasNative) {
+            targetSlot = i;
+            break;
+          }
+        }
+
+        if (targetSlot >= 1 && targetSlot <= 5) {
+          updates[`r${targetSlot}_fname`] = fname.trim() || null;
+          updates[`r${targetSlot}_lname`] = lname.trim() || null;
+          updates[`r${targetSlot}_phones`] = phone.trim() || null;
+          updates[`r${targetSlot}_emails`] = email.trim() || null;
+        } else {
+          let maxRelIdx = 5;
+          for (const key of Object.keys(nextCustomFields)) {
+            const norm = key.replace(/[^a-zA-Z0-9]+/g, ' ').trim().toLowerCase();
+            const m = norm.match(/^(?:custom\s+)?(?:relative|rel|r)\s*(\d+)/i);
+            if (m) maxRelIdx = Math.max(maxRelIdx, parseInt(m[1], 10));
+          }
+          const nextIdx = maxRelIdx + 1;
+          if (fname.trim()) nextCustomFields[`Relative ${nextIdx} First Name`] = fname.trim();
+          if (lname.trim()) nextCustomFields[`Relative ${nextIdx} Last Name`] = lname.trim();
+          if (phone.trim()) nextCustomFields[`Relative ${nextIdx} Phones`] = phone.trim();
+          if (email.trim()) nextCustomFields[`Relative ${nextIdx} Emails`] = email.trim();
+          updates.custom_fields = nextCustomFields;
+        }
+      } else {
+        let maxAssocIdx = 0;
+        for (const key of Object.keys(nextCustomFields)) {
+          const norm = key.replace(/[^a-zA-Z0-9]+/g, ' ').trim().toLowerCase();
+          const m = norm.match(/^(?:custom\s+)?(?:associate|assoc|a)\s*(\d+)/i);
+          if (m) maxAssocIdx = Math.max(maxAssocIdx, parseInt(m[1], 10));
+        }
+        const nextIdx = maxAssocIdx + 1;
+        if (fname.trim()) nextCustomFields[`Associate ${nextIdx} First Name`] = fname.trim();
+        if (lname.trim()) nextCustomFields[`Associate ${nextIdx} Last Name`] = lname.trim();
+        if (phone.trim()) nextCustomFields[`Associate ${nextIdx} Phones`] = phone.trim();
+        if (email.trim()) nextCustomFields[`Associate ${nextIdx} Emails`] = email.trim();
+        updates.custom_fields = nextCustomFields;
+      }
+
+      const { data, error } = await supabase
+        .from('claims')
+        .update(updates)
+        .eq('id', selectedClaim.id)
+        .select('*')
+        .single();
+
+      if (error) throw error;
+
+      applyUpdatedClaim(data);
+      setNewPersonForm(null);
+    } catch (err: any) {
+      alert('Failed to add contact: ' + err.message);
+    } finally {
+      setIsSavingContactMutation(false);
+    }
+  };
 
   const handleBulkAssign = async () => {
     if (!assignAgentId || selectedIds.length === 0) return;
@@ -834,6 +1135,449 @@ www.tessaholdingsgroup.com`);
     );
   };
 
+  // Reusable Contact Card Renderer with Inline Add, Edit & Delete for Phones and Emails
+  const renderEditableContactCard = (params: {
+    cardKey: string;
+    titleLabel: string;
+    displayName: string;
+    isOwner: boolean;
+    phoneList: string[];
+    emailList: string[];
+    target: ContactTarget;
+  }) => {
+    const { cardKey, titleLabel, displayName, isOwner, phoneList, emailList, target } = params;
+    const isAddingPhone = addingContactChannel?.cardKey === cardKey && addingContactChannel.channel === 'phone';
+    const isAddingEmail = addingContactChannel?.cardKey === cardKey && addingContactChannel.channel === 'email';
+
+    return (
+      <div key={cardKey} className="bg-slate-950 p-4 rounded-xl border border-slate-800">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <p className="text-xs font-semibold text-indigo-400 flex items-center gap-1.5">
+            <User className="w-3.5 h-3.5" /> {titleLabel}
+            {displayName && (
+              <span className="text-slate-300 font-medium ml-1">— {displayName}</span>
+            )}
+          </p>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setAddingContactChannel({ cardKey, channel: 'phone' });
+                setNewContactValue('');
+                setEditingContactItem(null);
+                setConfirmDeleteContactItem(null);
+              }}
+              className="text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 px-2 py-0.5 rounded-md flex items-center gap-1 transition"
+            >
+              <Plus className="w-3 h-3" /> Phone
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAddingContactChannel({ cardKey, channel: 'email' });
+                setNewContactValue('');
+                setEditingContactItem(null);
+                setConfirmDeleteContactItem(null);
+              }}
+              className="text-[11px] font-semibold text-indigo-400 hover:text-indigo-300 bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/25 px-2 py-0.5 rounded-md flex items-center gap-1 transition"
+            >
+              <Plus className="w-3 h-3" /> Email
+            </button>
+          </div>
+        </div>
+
+        {/* Inline Add Phone Form */}
+        {isAddingPhone && (
+          <div className="flex items-center gap-2 mb-3 bg-slate-900 p-2 rounded-lg border border-emerald-500/40">
+            <input
+              type="text"
+              autoFocus
+              placeholder="Enter new phone number..."
+              value={newContactValue}
+              onChange={(e) => setNewContactValue(e.target.value)}
+              className="flex-1 bg-slate-950 border border-slate-700 rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+            />
+            <button
+              type="button"
+              disabled={isSavingContactMutation || !newContactValue.trim()}
+              onClick={async () => {
+                await persistContactChannelList(target, 'phone', [...phoneList, newContactValue.trim()]);
+                setAddingContactChannel(null);
+                setNewContactValue('');
+              }}
+              className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white px-2.5 py-1.5 rounded-md text-xs font-semibold"
+            >
+              Add
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAddingContactChannel(null);
+                setNewContactValue('');
+              }}
+              className="text-slate-400 hover:text-white p-1"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {/* Phone Numbers List */}
+        {phoneList.length > 0 ? (
+          <div className="flex flex-col gap-2 mb-3">
+            {phoneList.map((phone, idx) => {
+              const attemptInfo = phoneAttempts[normalizePhoneDigits(phone)];
+              const isEditingThis =
+                editingContactItem?.cardKey === cardKey &&
+                editingContactItem.channel === 'phone' &&
+                editingContactItem.itemIndex === idx;
+              const isConfirmingDelete =
+                confirmDeleteContactItem?.cardKey === cardKey &&
+                confirmDeleteContactItem.channel === 'phone' &&
+                confirmDeleteContactItem.itemIndex === idx;
+
+              if (isEditingThis) {
+                return (
+                  <div
+                    key={idx}
+                    className="flex items-center gap-2 bg-slate-900 p-2 rounded-lg border border-indigo-500/40"
+                  >
+                    <input
+                      type="text"
+                      autoFocus
+                      value={editingContactItem.value}
+                      onChange={(e) =>
+                        setEditingContactItem({ ...editingContactItem, value: e.target.value })
+                      }
+                      className="flex-1 bg-slate-950 border border-slate-700 rounded-md px-2.5 py-1 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    />
+                    <button
+                      type="button"
+                      disabled={isSavingContactMutation || !editingContactItem.value.trim()}
+                      onClick={async () => {
+                        const updated = [...phoneList];
+                        updated[idx] = editingContactItem.value.trim();
+                        await persistContactChannelList(target, 'phone', updated);
+                        setEditingContactItem(null);
+                      }}
+                      className="bg-indigo-600 hover:bg-indigo-500 text-white p-1.5 rounded-md"
+                      title="Save Phone"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingContactItem(null)}
+                      className="text-slate-400 hover:text-white p-1"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                );
+              }
+
+              return (
+                <div
+                  key={idx}
+                  className="flex items-center justify-between gap-2 bg-slate-900 p-2.5 rounded-lg border border-slate-800"
+                >
+                  <span className="text-sm font-medium text-slate-200 truncate">{phone}</span>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {renderAttemptBadge(attemptInfo)}
+
+                    {isConfirmingDelete ? (
+                      <div className="flex items-center gap-1 bg-rose-950/80 border border-rose-500/40 px-2 py-1 rounded-md">
+                        <span className="text-[11px] text-rose-300 font-semibold">Remove?</span>
+                        <button
+                          type="button"
+                          disabled={isSavingContactMutation}
+                          onClick={async () => {
+                            const updated = phoneList.filter((_, i) => i !== idx);
+                            await persistContactChannelList(target, 'phone', updated);
+                            setConfirmDeleteContactItem(null);
+                          }}
+                          className="text-[11px] font-bold text-white bg-rose-600 hover:bg-rose-500 px-1.5 py-0.5 rounded"
+                        >
+                          Yes
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteContactItem(null)}
+                          className="text-[11px] text-slate-300 hover:text-white px-1"
+                        >
+                          No
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openCallModal(phone, selectedClaim, displayName, isOwner ? '' : titleLabel)
+                          }
+                          className="bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/40 px-2.5 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1"
+                        >
+                          <PhoneCall className="w-3.5 h-3.5" /> Dial
+                        </button>
+                        <button
+                          type="button"
+                          title="Edit phone number"
+                          onClick={() => {
+                            setEditingContactItem({
+                              cardKey,
+                              channel: 'phone',
+                              itemIndex: idx,
+                              value: phone,
+                            });
+                            setConfirmDeleteContactItem(null);
+                            setAddingContactChannel(null);
+                          }}
+                          className="p-1.5 rounded-md text-slate-400 hover:text-indigo-300 hover:bg-slate-800 transition"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Delete invalid phone number"
+                          onClick={() => {
+                            setConfirmDeleteContactItem({
+                              cardKey,
+                              channel: 'phone',
+                              itemIndex: idx,
+                            });
+                            setEditingContactItem(null);
+                            setAddingContactChannel(null);
+                          }}
+                          className="p-1.5 rounded-md text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="text-xs text-slate-500 italic mb-2">No phones recorded</p>
+        )}
+
+        {/* Inline Add Email Form */}
+        {isAddingEmail && (
+          <div className="flex items-center gap-2 mb-3 bg-slate-900 p-2 rounded-lg border border-indigo-500/40">
+            <input
+              type="email"
+              autoFocus
+              placeholder="Enter new email address..."
+              value={newContactValue}
+              onChange={(e) => setNewContactValue(e.target.value)}
+              className="flex-1 bg-slate-950 border border-slate-700 rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+            />
+            <button
+              type="button"
+              disabled={isSavingContactMutation || !newContactValue.trim()}
+              onClick={async () => {
+                await persistContactChannelList(target, 'email', [...emailList, newContactValue.trim()]);
+                setAddingContactChannel(null);
+                setNewContactValue('');
+              }}
+              className="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white px-2.5 py-1.5 rounded-md text-xs font-semibold"
+            >
+              Add
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAddingContactChannel(null);
+                setNewContactValue('');
+              }}
+              className="text-slate-400 hover:text-white p-1"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {/* Email Addresses List */}
+        {emailList.length > 0 ? (
+          <div className="flex flex-col gap-2">
+            {emailList.map((email, idx) => {
+              const attemptInfo = emailAttempts[email.toLowerCase()];
+              const isEditingThis =
+                editingContactItem?.cardKey === cardKey &&
+                editingContactItem.channel === 'email' &&
+                editingContactItem.itemIndex === idx;
+              const isConfirmingDelete =
+                confirmDeleteContactItem?.cardKey === cardKey &&
+                confirmDeleteContactItem.channel === 'email' &&
+                confirmDeleteContactItem.itemIndex === idx;
+
+              if (isEditingThis) {
+                return (
+                  <div
+                    key={idx}
+                    className="flex items-center gap-2 bg-slate-900 p-2 rounded-lg border border-indigo-500/40"
+                  >
+                    <input
+                      type="email"
+                      autoFocus
+                      value={editingContactItem.value}
+                      onChange={(e) =>
+                        setEditingContactItem({ ...editingContactItem, value: e.target.value })
+                      }
+                      className="flex-1 bg-slate-950 border border-slate-700 rounded-md px-2.5 py-1 text-xs text-white focus:outline-none focus:border-indigo-500"
+                    />
+                    <button
+                      type="button"
+                      disabled={isSavingContactMutation || !editingContactItem.value.trim()}
+                      onClick={async () => {
+                        const updated = [...emailList];
+                        updated[idx] = editingContactItem.value.trim();
+                        await persistContactChannelList(target, 'email', updated);
+                        setEditingContactItem(null);
+                      }}
+                      className="bg-indigo-600 hover:bg-indigo-500 text-white p-1.5 rounded-md"
+                      title="Save Email"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingContactItem(null)}
+                      className="text-slate-400 hover:text-white p-1"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                );
+              }
+
+              return (
+                <div
+                  key={idx}
+                  className="flex items-center justify-between gap-2 bg-slate-900 p-2.5 rounded-lg border border-slate-800"
+                >
+                  <span className="text-sm font-medium text-slate-200 truncate max-w-[155px]">
+                    {email}
+                  </span>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {renderAttemptBadge(attemptInfo)}
+
+                    {isConfirmingDelete ? (
+                      <div className="flex items-center gap-1 bg-rose-950/80 border border-rose-500/40 px-2 py-1 rounded-md">
+                        <span className="text-[11px] text-rose-300 font-semibold">Remove?</span>
+                        <button
+                          type="button"
+                          disabled={isSavingContactMutation}
+                          onClick={async () => {
+                            const updated = emailList.filter((_, i) => i !== idx);
+                            await persistContactChannelList(target, 'email', updated);
+                            setConfirmDeleteContactItem(null);
+                          }}
+                          className="text-[11px] font-bold text-white bg-rose-600 hover:bg-rose-500 px-1.5 py-0.5 rounded"
+                        >
+                          Yes
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteContactItem(null)}
+                          className="text-[11px] text-slate-300 hover:text-white px-1"
+                        >
+                          No
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openEmailModal(email, selectedClaim, isOwner ? 'owner' : 'relative', displayName)
+                          }
+                          className="bg-indigo-500/20 text-indigo-400 hover:bg-indigo-500/40 px-2.5 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1"
+                        >
+                          <Mail className="w-3.5 h-3.5" /> Email
+                        </button>
+                        <button
+                          type="button"
+                          title="Edit email address"
+                          onClick={() => {
+                            setEditingContactItem({
+                              cardKey,
+                              channel: 'email',
+                              itemIndex: idx,
+                              value: email,
+                            });
+                            setConfirmDeleteContactItem(null);
+                            setAddingContactChannel(null);
+                          }}
+                          className="p-1.5 rounded-md text-slate-400 hover:text-indigo-300 hover:bg-slate-800 transition"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Delete invalid email address"
+                          onClick={() => {
+                            setConfirmDeleteContactItem({
+                              cardKey,
+                              channel: 'email',
+                              itemIndex: idx,
+                            });
+                            setEditingContactItem(null);
+                            setAddingContactChannel(null);
+                          }}
+                          className="p-1.5 rounded-md text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="text-xs text-slate-500 italic">No emails recorded</p>
+        )}
+      </div>
+    );
+  };
+
+  const renderPersonBlock = (prefix: 'o1' | 'o2', label: string, claim: any) => {
+    const fname = claim[`${prefix}_fname`];
+    const lname = claim[`${prefix}_lname`];
+    const phones = claim[`${prefix}_phones`];
+    const emails = claim[`${prefix}_emails`];
+
+    if (!fname && !lname && !phones && !emails) return null;
+
+    const fullName = `${fname || ''} ${lname || ''}`.trim();
+    const phoneList = phones
+      ? String(phones).split(',').map((s) => s.trim()).filter(Boolean)
+      : [];
+    const emailList = emails
+      ? String(emails).split(',').map((s) => s.trim()).filter(Boolean)
+      : [];
+
+    return renderEditableContactCard({
+      cardKey: `owner-${prefix}`,
+      titleLabel: label,
+      displayName: fullName,
+      isOwner: true,
+      phoneList,
+      emailList,
+      target: {
+        kind: 'owner',
+        ownerPrefix: prefix,
+      },
+    });
+  };
+
   const filteredClaims = claims.filter(c => {
     const matchesSearch =
       (c.o1_fname?.toLowerCase() || '').includes(searchQuery.toLowerCase()) ||
@@ -854,7 +1598,6 @@ www.tessaholdingsgroup.com`);
   const isAgent = normalizedRole === 'agent';
   const canManageLeads = isStrictAdmin || isManager;
 
-  // Only Admin / Owner calculates & sees Total Identified Surplus
   const totalSurplus = isStrictAdmin
     ? claims.reduce((acc, curr) => acc + (Number(curr.excess_funds) || 0), 0)
     : 0;
@@ -901,82 +1644,6 @@ www.tessaholdingsgroup.com`);
       return 'bg-sky-500/15 text-sky-300 border-sky-500/30';
     }
     return 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30';
-  };
-
-  const renderPersonBlock = (prefix: string, label: string, claim: any) => {
-    const fname = claim[`${prefix}_fname`];
-    const lname = claim[`${prefix}_lname`];
-    const phones = claim[`${prefix}_phones`];
-    const emails = claim[`${prefix}_emails`];
-
-    if (!fname && !lname && !phones && !emails) return null;
-
-    const fullName = `${fname || ''} ${lname || ''}`.trim();
-    const isOwner = prefix.startsWith('o');
-    const roleLabel = isOwner ? 'Owner' : label;
-
-    return (
-      <div key={prefix} className="bg-slate-950 p-4 rounded-xl border border-slate-800">
-        <p className="text-xs font-semibold text-indigo-400 mb-3 flex items-center gap-1.5">
-          <User className="w-3.5 h-3.5" /> {label}
-          {fullName && (
-            <span className="text-slate-300 font-medium ml-1">— {fullName}</span>
-          )}
-        </p>
-
-        {phones ? (
-          <div className="flex flex-col gap-2 mb-3">
-            {phones.split(',').map((phoneStr: string, idx: number) => {
-              const phone = phoneStr.trim();
-              if (!phone) return null;
-              const attemptInfo = phoneAttempts[normalizePhoneDigits(phone)];
-              return (
-                <div key={idx} className="flex items-center justify-between gap-2 bg-slate-900 p-2.5 rounded-lg border border-slate-800">
-                  <span className="text-sm font-medium text-slate-200 truncate">{phone}</span>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {renderAttemptBadge(attemptInfo)}
-                    <button
-                      onClick={() => openCallModal(phone, claim, fullName, isOwner ? '' : roleLabel)}
-                      className="bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
-                    >
-                      <PhoneCall className="w-3.5 h-3.5" /> Dial
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <p className="text-sm text-slate-500 italic mb-2">No phones</p>
-        )}
-
-        {emails ? (
-          <div className="flex flex-col gap-2">
-            {emails.split(',').map((emailStr: string, idx: number) => {
-              const email = emailStr.trim();
-              if (!email) return null;
-              const attemptInfo = emailAttempts[email.toLowerCase()];
-              return (
-                <div key={idx} className="flex items-center justify-between gap-2 bg-slate-900 p-2.5 rounded-lg border border-slate-800">
-                  <span className="text-sm font-medium text-slate-200 truncate max-w-[160px]">{email}</span>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {renderAttemptBadge(attemptInfo)}
-                    <button
-                      onClick={() => openEmailModal(email, claim, isOwner ? 'owner' : 'relative', fullName)}
-                      className="bg-indigo-500/20 text-indigo-400 hover:bg-indigo-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
-                    >
-                      <Mail className="w-3.5 h-3.5" /> Email
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <p className="text-sm text-slate-500 italic">No emails recorded</p>
-        )}
-      </div>
-    );
   };
 
   if (loading) {
@@ -1080,7 +1747,6 @@ www.tessaholdingsgroup.com`);
         </header>
 
         <main className="flex-1 p-6 overflow-auto">
-          {/* ADMIN / OWNER: All 3 cards including Total Identified Surplus */}
           {isStrictAdmin && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-8">
               <StatCard icon={<Database className="w-5 h-5" />} label="Total Database Records" value={claims.length} color="indigo" />
@@ -1094,7 +1760,6 @@ www.tessaholdingsgroup.com`);
             </div>
           )}
 
-          {/* MANAGER: Total Database Records & Active Workspace only (No Total Identified Surplus) */}
           {isManager && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-8">
               <StatCard icon={<Database className="w-5 h-5" />} label="Total Database Records" value={claims.length} color="indigo" />
@@ -1102,7 +1767,6 @@ www.tessaholdingsgroup.com`);
             </div>
           )}
 
-          {/* AGENT: Assigned Leads Count & Active Workspace (Company Name) only */}
           {isAgent && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-8">
               <StatCard icon={<Database className="w-5 h-5" />} label="My Assigned Leads" value={claims.length} color="indigo" />
@@ -1138,15 +1802,25 @@ www.tessaholdingsgroup.com`);
                 )}
               </div>
 
-              <div className="flex items-center gap-3 w-full sm:w-auto">
+              <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
                 {canManageLeads && (
-                  <button
-                    onClick={() => router.push('/dashboard/import')}
-                    className="flex items-center gap-2 px-3 py-2 bg-indigo-600/15 hover:bg-indigo-600/25 text-indigo-400 border border-indigo-500/30 rounded-xl text-xs font-semibold transition"
-                  >
-                    <FileSpreadsheet className="w-4 h-4" />
-                    Import
-                  </button>
+                  <>
+                    <button
+                      onClick={() => setIsAddClaimOpen(true)}
+                      className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold transition shadow-sm"
+                    >
+                      <Plus className="w-4 h-4" />
+                      Add Auction
+                    </button>
+
+                    <button
+                      onClick={() => router.push('/dashboard/import')}
+                      className="flex items-center gap-2 px-3 py-2 bg-indigo-600/15 hover:bg-indigo-600/25 text-indigo-400 border border-indigo-500/30 rounded-xl text-xs font-semibold transition"
+                    >
+                      <FileSpreadsheet className="w-4 h-4" />
+                      Import
+                    </button>
+                  </>
                 )}
                 <div className="relative flex-1 sm:w-64">
                   <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1232,11 +1906,7 @@ www.tessaholdingsgroup.com`);
                           </span>
                         </td>
                         <td className="px-4 py-3 text-sm">
-                          <span className={`${
-                            claim.assigned_to
-                              ? 'text-indigo-300'
-                              : 'text-slate-500'
-                          }`}>
+                          <span className={`${claim.assigned_to ? 'text-indigo-300' : 'text-slate-500'}`}>
                             {getAgentName(claim.assigned_to)}
                           </span>
                         </td>
@@ -1278,11 +1948,11 @@ www.tessaholdingsgroup.com`);
         </main>
       </div>
 
-      {/* CLAIM DETAIL WINDOW (Large Sharp Square Overlay — Top-Left Back Arrow Only) */}
+      {/* CLAIM DETAIL WINDOW */}
       {selectedClaim && !isCallModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-2 sm:p-4">
           <div className="w-full max-w-[96vw] xl:max-w-7xl h-[93vh] bg-slate-900 border-2 border-slate-700 rounded-none shadow-2xl flex flex-col overflow-hidden">
-            {/* Sticky Top Bar with Top-Left Back Arrow */}
+            {/* Sticky Top Bar */}
             <div className="px-5 py-4 border-b border-slate-800 bg-slate-950/90 flex flex-wrap items-center justify-between gap-4 shrink-0">
               <div className="flex items-center gap-4">
                 <button
@@ -1313,7 +1983,16 @@ www.tessaholdingsgroup.com`);
                 </div>
               </div>
 
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
+                {canManageLeads && !isEditingAuctionInfo && (
+                  <button
+                    onClick={startEditingAuctionInfo}
+                    className="text-amber-300 hover:text-white bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/40 px-3.5 py-2 rounded-none text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                  >
+                    <Pencil className="w-3.5 h-3.5" /> Edit Auction Info
+                  </button>
+                )}
+
                 <button
                   onClick={() => {
                     const fullName = `${selectedClaim.o1_fname || ''} ${selectedClaim.o1_lname || ''}`.trim();
@@ -1381,64 +2060,321 @@ www.tessaholdingsgroup.com`);
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-slate-950 p-4 rounded-none border border-slate-800">
-                  <p className="text-xs text-slate-400 font-semibold mb-1 flex items-center gap-1.5">
-                    <Tag className="w-3.5 h-3.5 text-amber-400" /> Deal Type
-                  </p>
-                  <p className={`text-sm font-bold ${
-                    /tax|^td$/i.test(selectedDealType.trim())
-                      ? 'text-amber-300'
-                      : /foreclosure|^fc$/i.test(selectedDealType.trim())
-                      ? 'text-sky-300'
-                      : 'text-slate-200'
-                  }`}>
-                    {selectedDealType || 'Not Specified'}
-                  </p>
-                </div>
-                <div className="bg-slate-950 p-4 rounded-none border border-slate-800">
-                  <p className="text-xs text-slate-400 font-semibold mb-1 flex items-center gap-1.5">
-                    <MapPin className="w-3.5 h-3.5 text-indigo-400" /> Full Property Address
-                  </p>
-                  <p className="text-sm text-slate-200">
-                    {[
-                      selectedClaim.prop_address,
-                      selectedClaim.prop_city,
-                      selectedClaim.prop_state,
-                      selectedClaim.prop_zip,
-                    ].filter(Boolean).join(', ') || 'No address listed'}
-                  </p>
-                </div>
-                <div className="bg-slate-950 p-4 rounded-none border border-slate-800">
-                  <p className="text-xs text-slate-400 font-semibold mb-1 flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-amber-400" /> Auction Date
-                  </p>
-                  <p className="text-sm font-medium text-amber-400">
-                    {selectedClaim.auction_date
-                      ? new Date(selectedClaim.auction_date).toLocaleDateString('en-US', {
-                          year: 'numeric',
-                          month: 'short',
-                          day: 'numeric',
-                        })
-                      : 'Not Scheduled'}
-                  </p>
-                </div>
-                <div className="bg-slate-950 p-4 rounded-none border border-slate-800">
-                  <p className="text-xs text-slate-400 font-semibold mb-1 flex items-center gap-1.5">
-                    <CircleDollarSign className="w-3.5 h-3.5 text-emerald-400" /> Excess Funds
-                  </p>
-                  <p className="text-sm font-bold text-emerald-400">
-                    {selectedClaim.excess_funds
-                      ? '$' + Number(selectedClaim.excess_funds).toLocaleString()
-                      : '$0.00'}
-                  </p>
-                </div>
-              </div>
+              {/* EDIT AUCTION & OWNER NAMES PANEL (Toggled via "Edit Auction Info") */}
+              {isEditingAuctionInfo ? (
+                <div className="bg-slate-950 p-5 border-2 border-amber-500/40 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-amber-300">Edit Auction & Property Details</h3>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setIsEditingAuctionInfo(false)}
+                        disabled={isSavingAuctionInfo}
+                        className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-lg"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSaveAuctionInfo}
+                        disabled={isSavingAuctionInfo}
+                        className="flex items-center gap-1.5 px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        {isSavingAuctionInfo ? 'Saving...' : 'Save Changes'}
+                      </button>
+                    </div>
+                  </div>
 
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div>
+                      <label className="text-[11px] text-slate-400 block mb-1">Deal Type</label>
+                      <input
+                        type="text"
+                        value={editAuctionDraft.deal_type}
+                        onChange={(e) => setEditAuctionDraft({ ...editAuctionDraft, deal_type: e.target.value })}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-400 block mb-1">County</label>
+                      <input
+                        type="text"
+                        value={editAuctionDraft.county}
+                        onChange={(e) => setEditAuctionDraft({ ...editAuctionDraft, county: e.target.value })}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-400 block mb-1">Case / Parcel #</label>
+                      <input
+                        type="text"
+                        value={editAuctionDraft.case_number}
+                        onChange={(e) => setEditAuctionDraft({ ...editAuctionDraft, case_number: e.target.value })}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-400 block mb-1">Excess Funds ($)</label>
+                      <input
+                        type="text"
+                        value={editAuctionDraft.excess_funds}
+                        onChange={(e) => setEditAuctionDraft({ ...editAuctionDraft, excess_funds: e.target.value })}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-emerald-300 font-semibold"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                    <div className="lg:col-span-2">
+                      <label className="text-[11px] text-slate-400 block mb-1">Property Address</label>
+                      <input
+                        type="text"
+                        value={editAuctionDraft.prop_address}
+                        onChange={(e) => setEditAuctionDraft({ ...editAuctionDraft, prop_address: e.target.value })}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-400 block mb-1">City</label>
+                      <input
+                        type="text"
+                        value={editAuctionDraft.prop_city}
+                        onChange={(e) => setEditAuctionDraft({ ...editAuctionDraft, prop_city: e.target.value })}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-400 block mb-1">State</label>
+                      <input
+                        type="text"
+                        value={editAuctionDraft.prop_state}
+                        onChange={(e) => setEditAuctionDraft({ ...editAuctionDraft, prop_state: e.target.value })}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-400 block mb-1">ZIP</label>
+                      <input
+                        type="text"
+                        value={editAuctionDraft.prop_zip}
+                        onChange={(e) => setEditAuctionDraft({ ...editAuctionDraft, prop_zip: e.target.value })}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                    <div>
+                      <label className="text-[11px] text-slate-400 block mb-1">Auction Date</label>
+                      <input
+                        type="date"
+                        value={editAuctionDraft.auction_date}
+                        onChange={(e) => setEditAuctionDraft({ ...editAuctionDraft, auction_date: e.target.value })}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-400 block mb-1">Owner 1 First Name</label>
+                      <input
+                        type="text"
+                        value={editAuctionDraft.o1_fname}
+                        onChange={(e) => setEditAuctionDraft({ ...editAuctionDraft, o1_fname: e.target.value })}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-400 block mb-1">Owner 1 Last Name</label>
+                      <input
+                        type="text"
+                        value={editAuctionDraft.o1_lname}
+                        onChange={(e) => setEditAuctionDraft({ ...editAuctionDraft, o1_lname: e.target.value })}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-400 block mb-1">Owner 2 First Name</label>
+                      <input
+                        type="text"
+                        value={editAuctionDraft.o2_fname}
+                        onChange={(e) => setEditAuctionDraft({ ...editAuctionDraft, o2_fname: e.target.value })}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-slate-400 block mb-1">Owner 2 Last Name</label>
+                      <input
+                        type="text"
+                        value={editAuctionDraft.o2_lname}
+                        onChange={(e) => setEditAuctionDraft({ ...editAuctionDraft, o2_lname: e.target.value })}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div className="bg-slate-950 p-4 rounded-none border border-slate-800">
+                    <p className="text-xs text-slate-400 font-semibold mb-1 flex items-center gap-1.5">
+                      <Tag className="w-3.5 h-3.5 text-amber-400" /> Deal Type
+                    </p>
+                    <p className={`text-sm font-bold ${
+                      /tax|^td$/i.test(selectedDealType.trim())
+                        ? 'text-amber-300'
+                        : /foreclosure|^fc$/i.test(selectedDealType.trim())
+                        ? 'text-sky-300'
+                        : 'text-slate-200'
+                    }`}>
+                      {selectedDealType || 'Not Specified'}
+                    </p>
+                  </div>
+                  <div className="bg-slate-950 p-4 rounded-none border border-slate-800">
+                    <p className="text-xs text-slate-400 font-semibold mb-1 flex items-center gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 text-indigo-400" /> Full Property Address
+                    </p>
+                    <p className="text-sm text-slate-200">
+                      {[
+                        selectedClaim.prop_address,
+                        selectedClaim.prop_city,
+                        selectedClaim.prop_state,
+                        selectedClaim.prop_zip,
+                      ].filter(Boolean).join(', ') || 'No address listed'}
+                    </p>
+                  </div>
+                  <div className="bg-slate-950 p-4 rounded-none border border-slate-800">
+                    <p className="text-xs text-slate-400 font-semibold mb-1 flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-amber-400" /> Auction Date
+                    </p>
+                    <p className="text-sm font-medium text-amber-400">
+                      {selectedClaim.auction_date
+                        ? new Date(selectedClaim.auction_date).toLocaleDateString('en-US', {
+                            year: 'numeric',
+                            month: 'short',
+                            day: 'numeric',
+                          })
+                        : 'Not Scheduled'}
+                    </p>
+                  </div>
+                  <div className="bg-slate-950 p-4 rounded-none border border-slate-800">
+                    <p className="text-xs text-slate-400 font-semibold mb-1 flex items-center gap-1.5">
+                      <CircleDollarSign className="w-3.5 h-3.5 text-emerald-400" /> Excess Funds
+                    </p>
+                    <p className="text-sm font-bold text-emerald-400">
+                      {selectedClaim.excess_funds
+                        ? '$' + Number(selectedClaim.excess_funds).toLocaleString()
+                        : '$0.00'}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* CONTACT INFORMATION SECTION */}
               <div className="space-y-4">
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <Phone className="w-4 h-4 text-indigo-400" /> Contact Information
-                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                    <Phone className="w-4 h-4 text-indigo-400" /> Contact Information
+                  </h3>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setNewPersonForm({
+                          role: 'Relative',
+                          fname: '',
+                          lname: '',
+                          phone: '',
+                          email: '',
+                        })
+                      }
+                      className="text-xs font-semibold text-emerald-300 hover:text-white bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/30 px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" /> Add Relative
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setNewPersonForm({
+                          role: 'Associate',
+                          fname: '',
+                          lname: '',
+                          phone: '',
+                          email: '',
+                        })
+                      }
+                      className="text-xs font-semibold text-amber-300 hover:text-white bg-amber-600/20 hover:bg-amber-600/35 border border-amber-500/30 px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" /> Add Associate
+                    </button>
+                  </div>
+                </div>
+
+                {/* Inline Form to Add a New Relative or Associate */}
+                {newPersonForm && (
+                  <form
+                    onSubmit={handleSaveNewPersonToClaim}
+                    className="bg-slate-950 border border-indigo-500/40 rounded-xl p-4 space-y-3"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-indigo-300">
+                        New {newPersonForm.role} Contact
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setNewPersonForm(null)}
+                        className="text-slate-400 hover:text-white"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      <input
+                        type="text"
+                        placeholder="First Name"
+                        value={newPersonForm.fname}
+                        onChange={(e) => setNewPersonForm({ ...newPersonForm, fname: e.target.value })}
+                        className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Last Name"
+                        value={newPersonForm.lname}
+                        onChange={(e) => setNewPersonForm({ ...newPersonForm, lname: e.target.value })}
+                        className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Phone Number"
+                        value={newPersonForm.phone}
+                        onChange={(e) => setNewPersonForm({ ...newPersonForm, phone: e.target.value })}
+                        className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+                      />
+                      <input
+                        type="email"
+                        placeholder="Email Address"
+                        value={newPersonForm.email}
+                        onChange={(e) => setNewPersonForm({ ...newPersonForm, email: e.target.value })}
+                        className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setNewPersonForm(null)}
+                        className="px-3 py-1.5 bg-slate-800 text-slate-300 text-xs font-semibold rounded-lg"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={isSavingContactMutation}
+                        className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg"
+                      >
+                        {isSavingContactMutation ? 'Saving...' : `Save ${newPersonForm.role}`}
+                      </button>
+                    </div>
+                  </form>
+                )}
 
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   {renderPersonBlock('o1', 'Owner', selectedClaim)}
@@ -1472,7 +2408,6 @@ www.tessaholdingsgroup.com`);
                       return map.get(index)!;
                     };
 
-                    // 1. Seed Relatives 1-5 from native columns (r1_* .. r5_*)
                     for (let i = 1; i <= 5; i++) {
                       const fname = selectedClaim[`r${i}_fname`] ? String(selectedClaim[`r${i}_fname`]).trim() : '';
                       const lname = selectedClaim[`r${i}_lname`] ? String(selectedClaim[`r${i}_lname`]).trim() : '';
@@ -1498,7 +2433,6 @@ www.tessaholdingsgroup.com`);
                       }
                     }
 
-                    // 2. Merge ALL Relatives (1..N) & Associates (1..N) from custom_fields
                     if (selectedClaim.custom_fields && typeof selectedClaim.custom_fields === 'object') {
                       Object.entries(selectedClaim.custom_fields).forEach(([rawKey, rawVal]) => {
                         if (rawVal === null || rawVal === undefined) return;
@@ -1581,7 +2515,10 @@ www.tessaholdingsgroup.com`);
                       });
                     }
 
-                    const buildCards = (map: Map<number, ContactEntry>, roleLabel: string) => {
+                    const buildCards = (
+                      map: Map<number, ContactEntry>,
+                      roleLabel: 'Relative' | 'Associate'
+                    ) => {
                       return Array.from(map.values())
                         .sort((a, b) => a.index - b.index)
                         .map((person) => {
@@ -1612,79 +2549,21 @@ www.tessaholdingsgroup.com`);
                           const displayName =
                             [person.fname, person.lname].filter(Boolean).join(' ') || person.fullName;
 
-                          return (
-                            <div
-                              key={`${roleLabel}-${person.index}`}
-                              className="bg-slate-950 p-4 rounded-xl border border-slate-800"
-                            >
-                              <p className="text-xs font-semibold text-indigo-400 mb-3 flex items-center gap-1.5">
-                                <User className="w-3.5 h-3.5" /> {roleLabel} {person.index}
-                                {displayName && (
-                                  <span className="text-slate-300 font-medium ml-1">— {displayName}</span>
-                                )}
-                              </p>
-
-                              {sortedPhones.length > 0 ? (
-                                <div className="flex flex-col gap-2 mb-3">
-                                  {sortedPhones.map((phone, idx) => {
-                                    const attemptInfo = phoneAttempts[normalizePhoneDigits(phone)];
-                                    return (
-                                      <div
-                                        key={idx}
-                                        className="flex items-center justify-between gap-2 bg-slate-900 p-2.5 rounded-lg border border-slate-800"
-                                      >
-                                        <span className="text-sm font-medium text-slate-200 truncate">{phone}</span>
-                                        <div className="flex items-center gap-2 shrink-0">
-                                          {renderAttemptBadge(attemptInfo)}
-                                          <button
-                                            onClick={() =>
-                                              openCallModal(phone, selectedClaim, displayName, `${roleLabel} ${person.index}`)
-                                            }
-                                            className="bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
-                                          >
-                                            <PhoneCall className="w-3.5 h-3.5" /> Dial
-                                          </button>
-                                        </div>
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                              ) : (
-                                <p className="text-sm text-slate-500 italic mb-2">No phones</p>
-                              )}
-
-                              {sortedEmails.length > 0 ? (
-                                <div className="flex flex-col gap-2">
-                                  {sortedEmails.map((email, idx) => {
-                                    const attemptInfo = emailAttempts[email.toLowerCase()];
-                                    return (
-                                      <div
-                                        key={idx}
-                                        className="flex items-center justify-between gap-2 bg-slate-900 p-2.5 rounded-lg border border-slate-800"
-                                      >
-                                        <span className="text-sm font-medium text-slate-200 truncate max-w-[160px]">
-                                          {email}
-                                        </span>
-                                        <div className="flex items-center gap-2 shrink-0">
-                                          {renderAttemptBadge(attemptInfo)}
-                                          <button
-                                            onClick={() =>
-                                              openEmailModal(email, selectedClaim, 'relative', displayName)
-                                            }
-                                            className="bg-indigo-500/20 text-indigo-400 hover:bg-indigo-500/40 px-3 py-1.5 rounded-md text-xs font-bold transition-colors flex items-center gap-1.5"
-                                          >
-                                            <Mail className="w-3.5 h-3.5" /> Email
-                                          </button>
-                                        </div>
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                              ) : (
-                                <p className="text-sm text-slate-500 italic">No emails recorded</p>
-                              )}
-                            </div>
-                          );
+                          return renderEditableContactCard({
+                            cardKey: `${roleLabel}-${person.index}`,
+                            titleLabel: `${roleLabel} ${person.index}`,
+                            displayName,
+                            isOwner: false,
+                            phoneList: sortedPhones,
+                            emailList: sortedEmails,
+                            target: {
+                              kind: 'dynamic',
+                              role: roleLabel,
+                              index: person.index,
+                              fname: person.fname || person.fullName,
+                              lname: person.lname,
+                            },
+                          });
                         });
                     };
 
@@ -1698,6 +2577,7 @@ www.tessaholdingsgroup.com`);
                 </div>
               </div>
 
+              {/* CALL NOTES & ACTIVITY HISTORY */}
               <div className="bg-slate-950 p-5 rounded-none border border-slate-800 flex flex-col gap-4">
                 <h3 className="text-sm font-bold text-white flex items-center gap-2">
                   <MessageSquare className="w-4 h-4 text-indigo-400" /> Call Notes & Activity History
@@ -1745,6 +2625,20 @@ www.tessaholdingsgroup.com`);
           </div>
         </div>
       )}
+
+      {/* MANUAL ADD AUCTION MODAL */}
+      <AddClaimModal
+        isOpen={isAddClaimOpen}
+        onClose={() => setIsAddClaimOpen(false)}
+        companyId={profile?.company_id || companyId}
+        currentUserId={profile?.id || ''}
+        canManageLeads={canManageLeads}
+        teamMembers={teamMembers}
+        onClaimCreated={(newClaim) => {
+          const isAgentView = (profile?.role || '').trim().toLowerCase() === 'agent';
+          setClaims((prev) => sortClaimsForRole([newClaim, ...prev], isAgentView));
+        }}
+      />
 
       {/* CALL MODAL */}
       {isCallModalOpen && selectedClaim && (
